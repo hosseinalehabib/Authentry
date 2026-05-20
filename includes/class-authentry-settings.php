@@ -1,0 +1,487 @@
+<?php
+/**
+ * Grouped plugin settings stored in three wp_options rows (performance-tuned autoload).
+ *
+ * @package Authentry
+ * @since   1.0.0
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Central settings registry with in-request caching (one DB read per group).
+ *
+ * @since 1.0.0
+ */
+class Authentry_Settings {
+
+	/**
+	 * Hot path: localized on passkey front-end screens (autoload yes).
+	 */
+	public const GROUP_PUBLIC = 'public';
+
+	/**
+	 * Feature toggles and layout (autoload no).
+	 */
+	public const GROUP_FEATURES = 'features';
+
+	/**
+	 * Security, WebAuthn RP, uninstall (autoload no).
+	 */
+	public const GROUP_SECURITY = 'security';
+
+	/**
+	 * wp_options option_name for the public group.
+	 */
+	public const OPTION_PUBLIC = 'authentry_settings_public';
+
+	/**
+	 * wp_options option_name for the features group.
+	 */
+	public const OPTION_FEATURES = 'authentry_settings_features';
+
+	/**
+	 * wp_options option_name for the security group.
+	 */
+	public const OPTION_SECURITY = 'authentry_settings_security';
+
+	/**
+	 * In-request cache of decoded option arrays.
+	 *
+	 * @var array<string, array<string, mixed>|false>
+	 */
+	private static array $group_cache = [];
+
+	/**
+	 * Map setting keys to their storage group.
+	 *
+	 * @var array<string, string>|null
+	 */
+	private static ?array $key_group_map = null;
+
+	/**
+	 * Read a single setting (loads at most one option group per request).
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param string $key     Setting key (short name, e.g. `button_text`).
+	 * @param mixed  $default Returned when the key is not stored.
+	 * @return mixed
+	 */
+	public static function get( string $key, $default = null ) {
+		$group = self::get_group_for_key( $key );
+		if ( null === $group ) {
+			return $default;
+		}
+
+		$values = self::get_group( $group );
+
+		if ( ! array_key_exists( $key, $values ) ) {
+			return $default;
+		}
+
+		return $values[ $key ];
+	}
+
+	/**
+	 * Whether a security-group option row exists in the database.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return bool
+	 */
+	public static function security_option_exists(): bool {
+		return false !== self::get_group_raw( self::GROUP_SECURITY );
+	}
+
+	/**
+	 * Allowed roles with “never saved” semantics (null = use dynamic defaults).
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return array<string>|null Null when the admin has never saved role restrictions.
+	 */
+	public static function get_allowed_roles_raw() {
+		$values = self::get_group( self::GROUP_SECURITY );
+
+		if ( ! self::security_option_exists() || ! array_key_exists( 'allowed_roles', $values ) ) {
+			return null;
+		}
+
+		$roles = $values['allowed_roles'];
+
+		return is_array( $roles ) ? $roles : null;
+	}
+
+	/**
+	 * wp_options name for a group slug.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param string $group One of {@see self::GROUP_PUBLIC}, {@see self::GROUP_FEATURES}, {@see self::GROUP_SECURITY}.
+	 * @return string
+	 */
+	public static function get_option_name( string $group ): string {
+		switch ( $group ) {
+			case self::GROUP_FEATURES:
+				return self::OPTION_FEATURES;
+			case self::GROUP_SECURITY:
+				return self::OPTION_SECURITY;
+			default:
+				return self::OPTION_PUBLIC;
+		}
+	}
+
+	/**
+	 * HTML form field name for a key inside a group (`option[key]`).
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param string $group Group slug.
+	 * @param string $key   Setting key.
+	 * @return string
+	 */
+	public static function get_input_name( string $group, string $key ): string {
+		return self::get_option_name( $group ) . '[' . $key . ']';
+	}
+
+	/**
+	 * Default values for a group.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param string $group Group slug.
+	 * @return array<string, mixed>
+	 */
+	public static function get_defaults( string $group ): array {
+		switch ( $group ) {
+			case self::GROUP_FEATURES:
+				return self::get_defaults_features();
+			case self::GROUP_SECURITY:
+				return self::get_defaults_security();
+			default:
+				return self::get_defaults_public();
+		}
+	}
+
+	/**
+	 * Install default option rows on activation.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return void
+	 */
+	public static function install_defaults(): void {
+		if ( false === get_option( self::OPTION_PUBLIC, false ) ) {
+			add_option( self::OPTION_PUBLIC, self::get_defaults_public(), '', 'yes' );
+		}
+
+		if ( false === get_option( self::OPTION_FEATURES, false ) ) {
+			add_option( self::OPTION_FEATURES, self::get_defaults_features(), '', 'no' );
+		}
+
+		if ( false === get_option( self::OPTION_SECURITY, false ) ) {
+			add_option( self::OPTION_SECURITY, self::get_defaults_security(), '', 'no' );
+		}
+	}
+
+	/**
+	 * Delete grouped options (uninstall).
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return void
+	 */
+	public static function delete_all(): void {
+		delete_option( self::OPTION_PUBLIC );
+		delete_option( self::OPTION_FEATURES );
+		delete_option( self::OPTION_SECURITY );
+	}
+
+	/**
+	 * Merge, sanitize, and persist one group from a Settings API save.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param string $group Group slug.
+	 * @param mixed  $input Raw POST subset for this option.
+	 * @return array<string, mixed>
+	 */
+	public static function sanitize_and_merge( string $group, $input ): array {
+		$defaults = self::get_defaults( $group );
+		$current  = self::get_group( $group );
+		$incoming = is_array( $input ) ? $input : [];
+
+		$merged = array_merge( $defaults, $current, $incoming );
+
+		return self::apply_sanitizers( $group, $merged );
+	}
+
+	/**
+	 * Arguments for register_setting() on WordPress 6.6+.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param string   $group             Group slug.
+	 * @param callable $sanitize_callback Callable receiving submitted array.
+	 * @return array<string, mixed>
+	 */
+	public static function get_register_setting_args( string $group, callable $sanitize_callback ): array {
+		return [
+			'type'              => 'array',
+			'sanitize_callback' => $sanitize_callback,
+			'default'           => self::get_defaults( $group ),
+			'autoload'          => ( self::GROUP_PUBLIC === $group ),
+		];
+	}
+
+	/**
+	 * Prime in-request cache after a group is updated.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param string $group Group slug.
+	 * @return void
+	 */
+	public static function bust_group_cache( string $group ): void {
+		unset( self::$group_cache[ $group ] );
+	}
+
+	/**
+	 * Default public (autoloaded) settings.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_defaults_public(): array {
+		return [
+			'primary_color'              => '#2271b1',
+			'redirect_url'               => home_url( '/' ),
+			'enable_usernameless_login'  => '1',
+			'button_text'                => 'Sign in with Passkey',
+			'register_button_text'       => 'Add a passkey',
+			'button_position'            => 'after',
+			'visitor_device_mobile'      => '1',
+			'visitor_device_tablet'      => '1',
+			'visitor_device_desktop'     => '1',
+			'visitor_browser_chrome'     => '1',
+			'visitor_browser_safari'     => '1',
+			'visitor_browser_edge'       => '1',
+			'visitor_browser_firefox'    => '1',
+		];
+	}
+
+	/**
+	 * Default feature toggles (not autoloaded).
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_defaults_features(): array {
+		return [
+			'enable_login_form'             => '1',
+			'enable_register_form'          => '1',
+			'enable_wc_login'               => '1',
+			'enable_wc_register'            => '1',
+			'enable_wc_passkeys_endpoint'   => '1',
+			'wc_my_account_location'        => 'edit-account',
+			'button_style'                  => 'default',
+			'show_icon'                     => '1',
+		];
+	}
+
+	/**
+	 * Default security settings (not autoloaded).
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_defaults_security(): array {
+		return [
+			'max_passkeys'                 => 5,
+			'challenge_expiry'             => 300,
+			'require_password_first'       => '0',
+			'rp_id'                        => authentry_get_default_rp_id(),
+			'rp_name'                      => get_bloginfo( 'name' ),
+			'remove_data_on_uninstall'     => '0',
+		];
+	}
+
+	/**
+	 * Resolve which group stores a setting key.
+	 *
+	 * @param string $key Setting key.
+	 * @return string|null Group slug or null when unknown.
+	 */
+	private static function get_group_for_key( string $key ): ?string {
+		if ( null === self::$key_group_map ) {
+			self::$key_group_map = [];
+			foreach ( array_keys( self::get_defaults_public() ) as $public_key ) {
+				self::$key_group_map[ $public_key ] = self::GROUP_PUBLIC;
+			}
+			foreach ( array_keys( self::get_defaults_features() ) as $feature_key ) {
+				self::$key_group_map[ $feature_key ] = self::GROUP_FEATURES;
+			}
+			foreach ( array_keys( self::get_defaults_security() ) as $security_key ) {
+				self::$key_group_map[ $security_key ] = self::GROUP_SECURITY;
+			}
+			self::$key_group_map['allowed_roles'] = self::GROUP_SECURITY;
+		}
+
+		return self::$key_group_map[ $key ] ?? null;
+	}
+
+	/**
+	 * Load a full group array (cached per request).
+	 *
+	 * @param string $group Group slug.
+	 * @return array<string, mixed>
+	 */
+	private static function get_group( string $group ): array {
+		$raw = self::get_group_raw( $group );
+
+		if ( false === $raw || ! is_array( $raw ) ) {
+			return self::get_defaults( $group );
+		}
+
+		return array_merge( self::get_defaults( $group ), $raw );
+	}
+
+	/**
+	 * Read a group from the database without merging defaults.
+	 *
+	 * @param string $group Group slug.
+	 * @return array<string, mixed>|false False when the option row does not exist.
+	 */
+	private static function get_group_raw( string $group ) {
+		if ( array_key_exists( $group, self::$group_cache ) ) {
+			return self::$group_cache[ $group ];
+		}
+
+		$value = get_option( self::get_option_name( $group ), false );
+
+		if ( false === $value ) {
+			self::$group_cache[ $group ] = false;
+			return false;
+		}
+
+		self::$group_cache[ $group ] = is_array( $value ) ? $value : [];
+
+		return self::$group_cache[ $group ];
+	}
+
+	/**
+	 * Apply per-key sanitizers after merge.
+	 *
+	 * @param string               $group  Group slug.
+	 * @param array<string, mixed> $values Merged values.
+	 * @return array<string, mixed>
+	 */
+	private static function apply_sanitizers( string $group, array $values ): array {
+		if ( self::GROUP_PUBLIC === $group ) {
+			$values['primary_color']             = sanitize_hex_color( (string) ( $values['primary_color'] ?? '' ) ) ?: '#2271b1';
+			$values['redirect_url']              = authentry_safe_redirect_url( (string) ( $values['redirect_url'] ?? '' ), home_url( '/' ) );
+			$values['enable_usernameless_login'] = self::sanitize_checkbox_value( $values['enable_usernameless_login'] ?? '0' );
+			$values['button_text']               = sanitize_text_field( (string) ( $values['button_text'] ?? '' ) );
+			$values['register_button_text']      = sanitize_text_field( (string) ( $values['register_button_text'] ?? '' ) );
+			$values['button_position']           = self::sanitize_button_position( (string) ( $values['button_position'] ?? 'after' ) );
+
+			foreach ( [
+				'visitor_device_mobile',
+				'visitor_device_tablet',
+				'visitor_device_desktop',
+				'visitor_browser_chrome',
+				'visitor_browser_safari',
+				'visitor_browser_edge',
+				'visitor_browser_firefox',
+			] as $visitor_key ) {
+				$values[ $visitor_key ] = self::sanitize_checkbox_value( $values[ $visitor_key ] ?? '0' );
+			}
+
+			return $values;
+		}
+
+		if ( self::GROUP_FEATURES === $group ) {
+			foreach ( [
+				'enable_login_form',
+				'enable_register_form',
+				'enable_wc_login',
+				'enable_wc_register',
+				'enable_wc_passkeys_endpoint',
+				'show_icon',
+			] as $checkbox_key ) {
+				$values[ $checkbox_key ] = self::sanitize_checkbox_value( $values[ $checkbox_key ] ?? '0' );
+			}
+
+			$values['wc_my_account_location'] = self::sanitize_wc_my_account_location( (string) ( $values['wc_my_account_location'] ?? 'edit-account' ) );
+			$values['button_style']           = self::sanitize_button_style( (string) ( $values['button_style'] ?? 'default' ) );
+
+			return $values;
+		}
+
+		if ( array_key_exists( 'allowed_roles', $values ) ) {
+			$values['allowed_roles'] = authentry_sanitize_role_slugs(
+				is_array( $values['allowed_roles'] ) ? $values['allowed_roles'] : []
+			);
+		}
+
+		$values['max_passkeys']           = max( 1, min( 20, absint( $values['max_passkeys'] ?? 5 ) ) );
+		$values['challenge_expiry']       = max( 60, min( 3600, absint( $values['challenge_expiry'] ?? 300 ) ) );
+		$values['require_password_first'] = self::sanitize_checkbox_value( $values['require_password_first'] ?? '0' );
+		$values['rp_id']                  = sanitize_text_field( (string) ( $values['rp_id'] ?? authentry_get_default_rp_id() ) );
+		$values['rp_name']                = sanitize_text_field( (string) ( $values['rp_name'] ?? get_bloginfo( 'name' ) ) );
+		$values['remove_data_on_uninstall'] = self::sanitize_checkbox_value( $values['remove_data_on_uninstall'] ?? '0' );
+
+		return $values;
+	}
+
+	/**
+	 * Normalize checkbox storage to "1" or "0".
+	 *
+	 * @param mixed $value Raw submitted value.
+	 * @return string
+	 */
+	private static function sanitize_checkbox_value( $value ): string {
+		return ( '1' === (string) $value || 1 === $value || true === $value ) ? '1' : '0';
+	}
+
+	/**
+	 * Validate login button position.
+	 *
+	 * @param string $value Raw position.
+	 * @return string
+	 */
+	private static function sanitize_button_position( string $value ): string {
+		return in_array( $value, [ 'before', 'after', 'replace' ], true ) ? $value : 'after';
+	}
+
+	/**
+	 * Validate button style token.
+	 *
+	 * @param string $value Raw style.
+	 * @return string
+	 */
+	private static function sanitize_button_style( string $value ): string {
+		return in_array( $value, [ 'default', 'outline', 'ghost' ], true ) ? $value : 'default';
+	}
+
+	/**
+	 * Validate WooCommerce My Account placement.
+	 *
+	 * @param string $value Raw placement.
+	 * @return string
+	 */
+	private static function sanitize_wc_my_account_location( string $value ): string {
+		return in_array( $value, [ 'endpoint', 'edit-account' ], true ) ? $value : 'edit-account';
+	}
+}
+
+/**
+ * Read an Authentry setting by key.
+ *
+ * @since 1.0.0
+ *
+ * @param string $key     Setting key.
+ * @param mixed  $default Default when missing.
+ * @return mixed
+ */
+function authentry_get( string $key, $default = null ) {
+	return Authentry_Settings::get( $key, $default );
+}

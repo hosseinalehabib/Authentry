@@ -1,0 +1,1771 @@
+<?php
+/**
+ * Core WebAuthn authentication and registration logic.
+ *
+ * Handles challenge generation, registration verification, and
+ * authentication verification following the WebAuthn specification.
+ *
+ * @package Authentry
+ * @since      1.0.0
+ * @author     Hossein <hi@hossein.uk>
+ */
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * WebAuthn authentication handler.
+ *
+ * @since  1.0.0
+ * @author Hossein <hi@hossein.uk>
+ */
+class Authentry_Auth {
+
+	/**
+	 * Set while {@see self::verify_authentication()} is completing a passkey login (skips password-first tracking).
+	 *
+	 * @since 1.0.0
+	 * @var bool
+	 */
+	private static bool $passkey_login_in_progress = false;
+
+	/**
+	 * CBOR decoder instance.
+	 *
+	 * @since 1.0.0
+	 * @var   Authentry_CBOR
+	 */
+	private Authentry_CBOR $cbor;
+
+	/**
+	 * Crypto verifier instance.
+	 *
+	 * @since 1.0.0
+	 * @var   Authentry_Crypto
+	 */
+	private Authentry_Crypto $crypto;
+
+	/**
+	 * Constructor.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  Authentry_CBOR   $cbor   CBOR decoder.
+	 * @param  Authentry_Crypto $crypto Crypto verifier.
+	 */
+	public function __construct( Authentry_CBOR $cbor, Authentry_Crypto $crypto ) {
+		$this->cbor   = $cbor;
+		$this->crypto = $crypto;
+	}
+
+	/**
+	 * Case-sensitive substring check compatible with PHP 7.4 and newer.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $haystack String to search.
+	 * @param  string $needle   Substring to locate.
+	 * @return bool             True when $needle appears in $haystack.
+	 */
+	private function string_contains( string $haystack, string $needle ): bool {
+		return '' !== $needle && false !== strpos( $haystack, $needle );
+	}
+
+	// =========================================================================
+	// REGISTRATION
+	// =========================================================================
+
+	/**
+	 * Generate a registration challenge for a given user.
+	 *
+	 * Stores the challenge in a transient keyed by a random session token.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  int $user_id The WordPress user ID.
+	 * @return array|\WP_Error { challenge, session_token, rp_id, rp_name, timeout, user } or WP_Error.
+	 */
+	public function generate_registration_challenge( int $user_id ) {
+		$user = get_userdata( $user_id );
+		if ( ! $user ) {
+			return new \WP_Error( 'invalid_user', __( 'Invalid user.', 'authentry' ) );
+		}
+
+		// Check if user has reached max passkeys limit.
+		$max     = (int) authentry_get( 'max_passkeys', 5 );
+		$current = $this->count_user_credentials( $user_id );
+		if ( $current >= $max ) {
+			return new \WP_Error(
+				'max_passkeys_reached',
+				sprintf(
+					/* translators: %d: maximum number of passkeys */
+					__( 'You have reached the maximum of %d passkeys.', 'authentry' ),
+					$max
+				)
+			);
+		}
+
+		try {
+			$challenge_bytes = random_bytes( 32 );
+		} catch ( \Exception $e ) {
+			error_log( '[Authentry] Failed to generate random bytes: ' . $e->getMessage() );
+			return new \WP_Error( 'rng_failure', __( 'Could not generate a secure challenge.', 'authentry' ) );
+		}
+
+		$session_token = $this->generate_session_token();
+		$expiry        = (int) authentry_get( 'challenge_expiry', 300 );
+
+		// Store base64-encoded challenge so the options table never holds arbitrary binary (UTF-8 / serialisation safe).
+		set_transient(
+			'authentry_challenge_' . $session_token,
+			[
+				'challenge' => base64_encode( $challenge_bytes ),
+				'purpose'   => 'register',
+			],
+			$expiry
+		);
+
+		$rp_id   = authentry_get( 'rp_id', authentry_get_rp_id() );
+		$rp_name = authentry_get( 'rp_name', get_bloginfo( 'name' ) );
+
+		$user_handle = $this->get_registration_user_handle_for_user( $user_id );
+
+		$options = [
+			'challenge'     => $this->base64url_encode( $challenge_bytes ),
+			'session_token' => $session_token,
+			'rp_id'         => sanitize_text_field( $rp_id ),
+			'rp_name'       => sanitize_text_field( $rp_name ),
+			'timeout'       => $expiry * 1000,
+			'user'          => [
+				'id'          => $user_handle['id'],
+				'name'        => $user->user_login,
+				'displayName' => $user->display_name,
+			],
+		];
+
+		if ( ! empty( $user_handle['user_id_encoding'] ) ) {
+			$options['user_id_encoding'] = $user_handle['user_id_encoding'];
+		}
+
+		/**
+		 * Filter the credential creation options before returning.
+		 *
+		 * @since 1.0.0
+		 *
+		 * @param array $options The creation options array.
+		 * @param int   $user_id The user ID.
+		 */
+		return apply_filters( 'authentry_creation_options', $options, $user_id );
+	}
+
+	/**
+	 * Build a WebAuthn registration challenge for wp-login.php signup (no WordPress user yet).
+	 *
+	 * Uses a random WebAuthn user handle and the same challenge transient format as
+	 * {@see self::generate_registration_challenge()} so {@see self::verify_registration()} can run
+	 * after {@see do_action( 'user_register' )} with the real user ID.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $provisional_login        Sanitized login hint for WebAuthn display (may differ from final login).
+	 * @param  string $provisional_display_name Display name hint for the authenticator.
+	 * @return array|\WP_Error                   Creation options for the browser or WP_Error.
+	 */
+	public function generate_signup_registration_challenge( string $provisional_login, string $provisional_display_name ) {
+		// Normalise login for WebAuthn "name" field (not yet tied to a WP user row).
+		$login = sanitize_user( $provisional_login, true );
+		if ( '' === $login ) {
+			$login = 'user';
+		}
+
+		// Human-readable label shown in the authenticator UI.
+		$display = sanitize_text_field( $provisional_display_name );
+		if ( '' === $display ) {
+			$display = $login;
+		}
+
+		try {
+			$challenge_bytes   = random_bytes( 32 );
+			$user_handle_bytes = random_bytes( 32 );
+		} catch ( \Exception $e ) {
+			error_log( '[Authentry] Failed to generate random bytes: ' . $e->getMessage() );
+			return new \WP_Error( 'rng_failure', __( 'Could not generate a secure challenge.', 'authentry' ) );
+		}
+
+		$session_token = $this->generate_session_token();
+		$expiry        = (int) authentry_get( 'challenge_expiry', 300 );
+
+		// Signup challenges are tagged so they cannot be replayed on logged-in registration or auth flows.
+		set_transient(
+			'authentry_challenge_' . $session_token,
+			[
+				'challenge' => base64_encode( $challenge_bytes ),
+				'purpose'   => 'signup',
+			],
+			$expiry
+		);
+
+		$rp_id   = authentry_get( 'rp_id', authentry_get_rp_id() );
+		$rp_name = authentry_get( 'rp_name', get_bloginfo( 'name' ) );
+
+		// Public client expects user.id as base64url when user_id_encoding is "base64url" (see public JS).
+		$options = [
+			'challenge'        => $this->base64url_encode( $challenge_bytes ),
+			'session_token'    => $session_token,
+			'rp_id'            => sanitize_text_field( $rp_id ),
+			'rp_name'          => sanitize_text_field( $rp_name ),
+			'timeout'          => $expiry * 1000,
+			'user_id_encoding' => 'base64url',
+			'user'             => [
+				'id'          => $this->base64url_encode( $user_handle_bytes ),
+				'name'        => $login,
+				'displayName' => $display,
+			],
+		];
+
+		/**
+		 * Filter signup (pre-account) WebAuthn creation options before returning.
+		 *
+		 * @since 1.0.0
+		 *
+		 * @param array $options Creation options for the signup form flow.
+		 */
+		return apply_filters( 'authentry_signup_creation_options', $options );
+	}
+
+	/**
+	 * Verify a registration response from the client.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  int    $user_id       WordPress user ID.
+	 * @param  array  $credential    PublicKeyCredential JSON from client.
+	 * @param  string $session_token The session token identifying the challenge transient.
+	 * @param  string $device_name   Human-readable device name.
+	 * @return array|\WP_Error       { success, credential_id, device_name } or WP_Error.
+	 */
+	public function verify_registration( int $user_id, array $credential, string $session_token, string $device_name, string $expected_purpose = 'register' ) {
+		try {
+			// ----------------------------------------------------------------
+			// 1. Decode and verify clientDataJSON.
+			// ----------------------------------------------------------------
+			$client_data_json_b64 = $credential['response']['clientDataJSON'] ?? '';
+			$client_data_json     = $this->base64url_decode( $client_data_json_b64 );
+
+			if ( false === $client_data_json ) {
+				return new \WP_Error( 'invalid_client_data', __( 'Invalid clientDataJSON encoding.', 'authentry' ) );
+			}
+
+			$client_data = json_decode( $client_data_json, true );
+			if ( ! is_array( $client_data ) ) {
+				return new \WP_Error( 'invalid_client_data', __( 'clientDataJSON is not valid JSON.', 'authentry' ) );
+			}
+
+			// Verify type.
+			if ( ( $client_data['type'] ?? '' ) !== 'webauthn.create' ) {
+				return new \WP_Error( 'invalid_type', __( 'Invalid credential type.', 'authentry' ) );
+			}
+
+			// Verify origin.
+			$origin_error = $this->verify_origin( $client_data['origin'] ?? '' );
+			if ( is_wp_error( $origin_error ) ) {
+				return $origin_error;
+			}
+
+			// Verify challenge.
+			$received_challenge_b64 = $client_data['challenge'] ?? '';
+			$challenge_error = $this->verify_challenge( $session_token, $received_challenge_b64, $expected_purpose );
+			if ( is_wp_error( $challenge_error ) ) {
+				return $challenge_error;
+			}
+
+			// ----------------------------------------------------------------
+			// 2. Decode attestationObject (CBOR).
+			// ----------------------------------------------------------------
+			$attestation_object_b64 = $credential['response']['attestationObject'] ?? '';
+			$attestation_object_raw = $this->base64url_decode( $attestation_object_b64 );
+
+			if ( false === $attestation_object_raw ) {
+				return new \WP_Error( 'invalid_attestation', __( 'Invalid attestationObject encoding.', 'authentry' ) );
+			}
+
+			$attestation_object = $this->cbor->decode( $attestation_object_raw );
+
+			if ( ! is_array( $attestation_object ) || ! isset( $attestation_object['authData'] ) ) {
+				return new \WP_Error( 'invalid_attestation', __( 'Invalid attestation object structure.', 'authentry' ) );
+			}
+
+			$auth_data = $attestation_object['authData'];
+			if ( ! is_string( $auth_data ) ) {
+				return new \WP_Error( 'invalid_auth_data', __( 'authData is not a binary string.', 'authentry' ) );
+			}
+
+			// ----------------------------------------------------------------
+			// 3. Parse authData.
+			// ----------------------------------------------------------------
+			$parsed = $this->parse_auth_data( $auth_data );
+			if ( is_wp_error( $parsed ) ) {
+				return $parsed;
+			}
+
+			// ----------------------------------------------------------------
+			// 4. Verify rpIdHash.
+			// ----------------------------------------------------------------
+			$rp_id               = authentry_get( 'rp_id', authentry_get_rp_id() );
+			$expected_rp_id_hash = hash( 'sha256', $rp_id, true );
+
+			if ( ! hash_equals( $expected_rp_id_hash, $parsed['rp_id_hash'] ) ) {
+				return new \WP_Error( 'invalid_rp_id', __( 'RP ID hash mismatch.', 'authentry' ) );
+			}
+
+			// ----------------------------------------------------------------
+			// 5. Verify UP flag (User Presence, bit 0).
+			// ----------------------------------------------------------------
+			if ( ! ( $parsed['flags'] & 0x01 ) ) {
+				return new \WP_Error( 'up_flag_not_set', __( 'User Presence flag is not set.', 'authentry' ) );
+			}
+
+			// ----------------------------------------------------------------
+			// 6. Verify attested credential data is present (AT flag, bit 6).
+			// ----------------------------------------------------------------
+			if ( ! ( $parsed['flags'] & 0x40 ) ) {
+				return new \WP_Error( 'at_flag_not_set', __( 'Attested credential data flag is not set.', 'authentry' ) );
+			}
+
+			// ----------------------------------------------------------------
+			// 7. Check for duplicate credential_id.
+			// ----------------------------------------------------------------
+			global $wpdb;
+			$credential_id_b64 = $this->base64url_encode( $parsed['credential_id'] );
+
+			$existing = $wpdb->get_var(
+				$wpdb->prepare(
+					"SELECT id FROM {$wpdb->prefix}authentry_credentials WHERE credential_id = %s LIMIT 1",
+					$credential_id_b64
+				)
+			);
+
+			if ( $existing ) {
+				return new \WP_Error( 'duplicate_credential', __( 'This passkey is already registered.', 'authentry' ) );
+			}
+
+			// ----------------------------------------------------------------
+			// 8. Store credential in database.
+			// ----------------------------------------------------------------
+			$aaguid = $this->format_aaguid( $parsed['aaguid'] );
+			// Persist raw COSE CBOR as base64 so EC2 x/y byte strings are never JSON/UTF-8 round-tripped.
+			$public_key = base64_encode( $parsed['credential_public_key_cbor'] );
+
+			$device_name = sanitize_text_field( $device_name );
+			if ( empty( $device_name ) ) {
+				$device_name = __( 'My Device', 'authentry' );
+			}
+
+			$inserted = $wpdb->insert(
+				$wpdb->prefix . 'authentry_credentials',
+				[
+					'user_id'       => $user_id,
+					'credential_id' => $credential_id_b64,
+					'public_key'    => $public_key,
+					'sign_count'    => $parsed['sign_count'],
+					'device_name'   => $device_name,
+					'aaguid'        => $aaguid,
+					'created_at'    => current_time( 'mysql', true ),
+					'last_used_at'  => current_time( 'mysql', true ),
+				],
+				[ '%d', '%s', '%s', '%d', '%s', '%s', '%s', '%s' ]
+			);
+
+			if ( false === $inserted ) {
+				error_log( '[Authentry] DB insert failed: ' . $wpdb->last_error );
+				return new \WP_Error( 'db_error', __( 'Failed to save passkey.', 'authentry' ) );
+			}
+
+			return [
+				'success'       => true,
+				'credential_id' => $credential_id_b64,
+				'device_name'   => $device_name,
+			];
+
+		} catch ( \Exception $e ) {
+			error_log( '[Authentry] Registration error: ' . $e->getMessage() );
+			return new \WP_Error(
+				'registration_failed',
+				__( 'Passkey registration failed. Please try again.', 'authentry' )
+			);
+		}
+	}
+
+	// =========================================================================
+	// AUTHENTICATION
+	// =========================================================================
+
+	/**
+	 * Generate an authentication challenge for username-based or usernameless login.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $username_or_email Optional username or email address.
+	 * @return array|\WP_Error           { challenge, allowCredentials, session_token, timeout } or WP_Error.
+	 */
+	public function generate_auth_challenge( string $username_or_email = '' ) {
+		// Determine whether discoverable-credential login is enabled.
+		$usernameless_enabled = '1' === authentry_get( 'enable_usernameless_login', '1' );
+		$username_or_email    = sanitize_text_field( $username_or_email );
+		$is_usernameless      = '' === $username_or_email;
+		$user                 = null;
+
+		// Resolve the target user only when an explicit identifier is provided.
+		if ( ! $is_usernameless ) {
+			if ( is_email( $username_or_email ) ) {
+				$user = get_user_by( 'email', sanitize_email( $username_or_email ) );
+			} else {
+				$user = get_user_by( 'login', sanitize_user( $username_or_email ) );
+			}
+
+			if ( ! $user ) {
+				return $this->passkey_login_hint_error(
+					'no_account',
+					$username_or_email,
+					$usernameless_enabled,
+					true
+				);
+			}
+		} elseif ( ! $usernameless_enabled ) {
+			return new \WP_Error( 'missing_username', __( 'Username or email is required.', 'authentry' ) );
+		}
+
+		// Retrieve credential IDs for explicit-user mode; usernameless mode intentionally sends none.
+		global $wpdb;
+		$credentials = [];
+		if ( ! $is_usernameless ) {
+			$credentials = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT credential_id FROM {$wpdb->prefix}authentry_credentials WHERE user_id = %d",
+					$user->ID
+				),
+				ARRAY_A
+			);
+		}
+
+		if ( ! $is_usernameless && empty( $credentials ) ) {
+			return $this->passkey_login_hint_error(
+				'no_passkeys',
+				$username_or_email,
+				$usernameless_enabled,
+				true
+			);
+		}
+
+		try {
+			$challenge_bytes = random_bytes( 32 );
+		} catch ( \Exception $e ) {
+			error_log( '[Authentry] Failed to generate random bytes: ' . $e->getMessage() );
+			return new \WP_Error( 'rng_failure', __( 'Could not generate a secure challenge.', 'authentry' ) );
+		}
+
+		$session_token = $this->generate_session_token();
+		$expiry        = (int) authentry_get( 'challenge_expiry', 300 );
+
+		// Store challenge with mode metadata. user_id=0 means usernameless account discovery at verify time.
+		set_transient(
+			'authentry_challenge_' . $session_token,
+			[
+				'challenge'           => base64_encode( $challenge_bytes ),
+				'user_id'             => $user ? (int) $user->ID : 0,
+				'is_usernameless'     => $is_usernameless,
+				'identifier_entered'  => $is_usernameless ? '' : $username_or_email,
+			],
+			$expiry
+		);
+
+		$rp_id = authentry_get( 'rp_id', authentry_get_rp_id() );
+
+		$allow_credentials = [];
+		if ( ! $is_usernameless ) {
+			$allow_credentials = array_map(
+				function ( $row ) {
+					return [
+						'id'   => $row['credential_id'],
+						'type' => 'public-key',
+					];
+				},
+				$credentials
+			);
+		}
+
+		$options = [
+			'challenge'        => $this->base64url_encode( $challenge_bytes ),
+			'allowCredentials' => $allow_credentials,
+			'session_token'    => $session_token,
+			'timeout'          => $expiry * 1000,
+			'rp_id'            => sanitize_text_field( $rp_id ),
+			'user_id'          => $user ? (int) $user->ID : 0,
+			'usernameless'     => $is_usernameless,
+		];
+
+		/**
+		 * Filter the credential request options before returning.
+		 *
+		 * @since 1.0.0
+		 *
+		 * @param array $options The request options array.
+		 * @param int   $user_id The user ID, or 0 for usernameless mode.
+		 */
+		return apply_filters( 'authentry_request_options', $options, $user ? (int) $user->ID : 0 );
+	}
+
+	/**
+	 * Verify an authentication response from the client and log the user in.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  array  $credential    PublicKeyCredential JSON from client.
+	 * @param  string $session_token Session token for challenge lookup.
+	 * @param  bool   $remember      Whether to set a persistent auth cookie.
+	 * @return array|\WP_Error       { success, redirect_url } or WP_Error.
+	 */
+	public function verify_authentication( array $credential, string $session_token, bool $remember = false ) {
+		try {
+			// ----------------------------------------------------------------
+			// 1. Retrieve and validate challenge transient.
+			// ----------------------------------------------------------------
+			$session_token = $this->sanitize_session_token( $session_token );
+			if ( '' === $session_token ) {
+				return new \WP_Error( 'invalid_challenge', __( 'Challenge expired or invalid. Please try again.', 'authentry' ) );
+			}
+
+			$transient_key  = 'authentry_challenge_' . $session_token;
+			$transient_data = get_transient( $transient_key );
+
+			if ( false === $transient_data || ! is_array( $transient_data ) ) {
+				return new \WP_Error( 'invalid_challenge', __( 'Challenge expired or invalid. Please try again.', 'authentry' ) );
+			}
+
+			// Delete transient immediately — single use only.
+			delete_transient( $transient_key );
+
+			$challenge_bytes = $this->normalize_challenge_from_transient_value( $transient_data );
+			if ( false === $challenge_bytes ) {
+				return new \WP_Error( 'invalid_challenge', __( 'Challenge expired or invalid. Please try again.', 'authentry' ) );
+			}
+
+			$user_id             = isset( $transient_data['user_id'] ) ? (int) $transient_data['user_id'] : 0;
+			$challenge_usernameless = ! empty( $transient_data['is_usernameless'] );
+			$identifier_entered   = isset( $transient_data['identifier_entered'] )
+				? sanitize_text_field( (string) $transient_data['identifier_entered'] )
+				: '';
+			$usernameless_enabled = '1' === authentry_get( 'enable_usernameless_login', '1' );
+			$username_was_entered = ! $challenge_usernameless && '' !== $identifier_entered;
+
+			// ----------------------------------------------------------------
+			// 2. Decode and verify clientDataJSON.
+			// ----------------------------------------------------------------
+			$client_data_json_b64 = $credential['response']['clientDataJSON'] ?? '';
+			$client_data_json     = $this->base64url_decode( $client_data_json_b64 );
+
+			if ( false === $client_data_json ) {
+				return new \WP_Error( 'invalid_client_data', __( 'Invalid clientDataJSON encoding.', 'authentry' ) );
+			}
+
+			$client_data = json_decode( $client_data_json, true );
+			if ( ! is_array( $client_data ) ) {
+				return new \WP_Error( 'invalid_client_data', __( 'clientDataJSON is not valid JSON.', 'authentry' ) );
+			}
+
+			// Verify type.
+			if ( ( $client_data['type'] ?? '' ) !== 'webauthn.get' ) {
+				return new \WP_Error( 'invalid_type', __( 'Invalid credential type.', 'authentry' ) );
+			}
+
+			// Verify origin.
+			$origin_error = $this->verify_origin( $client_data['origin'] ?? '' );
+			if ( is_wp_error( $origin_error ) ) {
+				return $origin_error;
+			}
+
+			// Verify challenge byte-for-byte.
+			$received_challenge_b64 = $client_data['challenge'] ?? '';
+			$received_challenge     = $this->base64url_decode( $received_challenge_b64 );
+
+			if ( false === $received_challenge ) {
+				return new \WP_Error( 'invalid_challenge', __( 'Challenge is not valid base64url.', 'authentry' ) );
+			}
+
+			if ( ! hash_equals( $challenge_bytes, $received_challenge ) ) {
+				return new \WP_Error( 'challenge_mismatch', __( 'Challenge mismatch.', 'authentry' ) );
+			}
+
+			// ----------------------------------------------------------------
+			// 3. Look up credential in database.
+			// ----------------------------------------------------------------
+			$credential_id_b64 = $credential['id'] ?? '';
+			if ( empty( $credential_id_b64 ) ) {
+				return new \WP_Error( 'missing_credential_id', __( 'Credential ID is missing.', 'authentry' ) );
+			}
+
+			global $wpdb;
+			$credential_id_b64 = sanitize_text_field( $credential_id_b64 );
+			if ( $user_id > 0 ) {
+				$row = $wpdb->get_row(
+					$wpdb->prepare(
+						"SELECT * FROM {$wpdb->prefix}authentry_credentials WHERE credential_id = %s AND user_id = %d LIMIT 1",
+						$credential_id_b64,
+						$user_id
+					),
+					ARRAY_A
+				);
+			} else {
+				// Usernameless mode resolves account ownership from credential ID after challenge checks pass.
+				$row = $wpdb->get_row(
+					$wpdb->prepare(
+						"SELECT * FROM {$wpdb->prefix}authentry_credentials WHERE credential_id = %s LIMIT 1",
+						$credential_id_b64
+					),
+					ARRAY_A
+				);
+			}
+
+			if ( ! $row ) {
+				if ( $user_id > 0 && $username_was_entered ) {
+					$row_other = $wpdb->get_row(
+						$wpdb->prepare(
+							"SELECT user_id FROM {$wpdb->prefix}authentry_credentials WHERE credential_id = %s LIMIT 1",
+							$credential_id_b64
+						),
+						ARRAY_A
+					);
+
+					if ( is_array( $row_other ) && (int) $row_other['user_id'] !== $user_id ) {
+						return $this->passkey_login_hint_error(
+							'passkey_mismatch',
+							$identifier_entered,
+							$usernameless_enabled,
+							true
+						);
+					}
+				}
+
+				if ( $username_was_entered ) {
+					return $this->passkey_login_hint_error(
+						'passkey_not_for_user',
+						$identifier_entered,
+						$usernameless_enabled,
+						true
+					);
+				}
+
+				return new \WP_Error( 'credential_not_found', __( 'Passkey not found. It may have been removed.', 'authentry' ) );
+			}
+
+			// Trust credential ownership once DB lookup succeeds, including usernameless mode.
+			$user_id = (int) $row['user_id'];
+			if ( $user_id <= 0 ) {
+				return new \WP_Error( 'invalid_user', __( 'User not found.', 'authentry' ) );
+			}
+
+			// ----------------------------------------------------------------
+			// 4. Decode authData.
+			// ----------------------------------------------------------------
+			$auth_data_b64 = $credential['response']['authenticatorData'] ?? '';
+			$auth_data     = $this->base64url_decode( $auth_data_b64 );
+
+			if ( false === $auth_data ) {
+				return new \WP_Error( 'invalid_auth_data', __( 'Invalid authenticatorData encoding.', 'authentry' ) );
+			}
+
+			// ----------------------------------------------------------------
+			// 5. Parse minimal authData fields (rpIdHash, flags, signCount).
+			// ----------------------------------------------------------------
+			if ( strlen( $auth_data ) < 37 ) {
+				return new \WP_Error( 'invalid_auth_data', __( 'authenticatorData too short.', 'authentry' ) );
+			}
+
+			$rp_id_hash = substr( $auth_data, 0, 32 );
+			$flags      = ord( $auth_data[32] );
+			$sign_count = $this->read_uint32_be( $auth_data, 33 );
+
+			// ----------------------------------------------------------------
+			// 6. Verify rpIdHash.
+			// ----------------------------------------------------------------
+			$rp_id               = authentry_get( 'rp_id', authentry_get_rp_id() );
+			$expected_rp_id_hash = hash( 'sha256', $rp_id, true );
+
+			if ( ! hash_equals( $expected_rp_id_hash, $rp_id_hash ) ) {
+				return new \WP_Error( 'invalid_rp_id', __( 'RP ID hash mismatch.', 'authentry' ) );
+			}
+
+			// ----------------------------------------------------------------
+			// 7. Verify UP flag (bit 0).
+			// ----------------------------------------------------------------
+			if ( ! ( $flags & 0x01 ) ) {
+				return new \WP_Error( 'up_flag_not_set', __( 'User Presence flag is not set.', 'authentry' ) );
+			}
+
+			// ----------------------------------------------------------------
+			// 8. Build verification data = authData || SHA-256(clientDataJSON).
+			// ----------------------------------------------------------------
+			$client_data_hash  = hash( 'sha256', $client_data_json, true );
+			$verification_data = $auth_data . $client_data_hash;
+
+			// ----------------------------------------------------------------
+			// 9. Get signature.
+			// ----------------------------------------------------------------
+			$signature_b64 = $credential['response']['signature'] ?? '';
+			$signature     = $this->base64url_decode( $signature_b64 );
+
+			if ( false === $signature ) {
+				return new \WP_Error( 'invalid_signature', __( 'Invalid signature encoding.', 'authentry' ) );
+			}
+
+			// ----------------------------------------------------------------
+			// 10. Decode stored public key and verify signature.
+			// ----------------------------------------------------------------
+			$cose_key = $this->decode_stored_credential_public_key( (string) $row['public_key'] );
+			if ( ! is_array( $cose_key ) ) {
+				return new \WP_Error( 'invalid_public_key', __( 'Stored public key is malformed.', 'authentry' ) );
+			}
+
+			$alg      = (int) ( $cose_key['3'] ?? 0 );
+			$verified = false;
+
+			if ( -7 === $alg ) {
+				// ES256.
+				$verified = $this->crypto->verify_es256( $cose_key, $verification_data, $signature );
+			} elseif ( -257 === $alg ) {
+				// RS256.
+				$verified = $this->crypto->verify_rs256( $cose_key, $verification_data, $signature );
+			} else {
+				return new \WP_Error( 'unsupported_algorithm', __( 'Unsupported signing algorithm.', 'authentry' ) );
+			}
+
+			if ( ! $verified ) {
+				return new \WP_Error( 'signature_invalid', __( 'Signature verification failed.', 'authentry' ) );
+			}
+
+			// ----------------------------------------------------------------
+			// 11. Verify sign count (replay protection).
+			// ----------------------------------------------------------------
+			$stored_sign_count = (int) $row['sign_count'];
+			$new_sign_count    = (int) $sign_count;
+
+			// If either counter is non-zero, the new value must be strictly greater.
+			if ( $stored_sign_count > 0 || $new_sign_count > 0 ) {
+				if ( $new_sign_count <= $stored_sign_count ) {
+					error_log(
+						'[Authentry] Sign count replay attack detected. Stored: '
+						. $stored_sign_count . ', Received: ' . $new_sign_count
+					);
+					return new \WP_Error(
+						'replay_attack',
+						__( 'Authentication rejected: possible cloned authenticator detected.', 'authentry' )
+					);
+				}
+			}
+
+			// ----------------------------------------------------------------
+			// 12. Update sign_count and last_used_at in DB.
+			// ----------------------------------------------------------------
+			$wpdb->update(
+				$wpdb->prefix . 'authentry_credentials',
+				[
+					'sign_count'   => $new_sign_count,
+					'last_used_at' => current_time( 'mysql', true ),
+				],
+				[ 'id' => (int) $row['id'] ],
+				[ '%d', '%s' ],
+				[ '%d' ]
+			);
+
+			// ----------------------------------------------------------------
+			// 13. Log the user in.
+			// ----------------------------------------------------------------
+			$user = get_userdata( $user_id );
+			if ( ! $user ) {
+				return new \WP_Error( 'invalid_user', __( 'User not found.', 'authentry' ) );
+			}
+
+			self::$passkey_login_in_progress = true;
+			wp_set_auth_cookie( $user_id, $remember );
+			do_action( 'wp_login', $user->user_login, $user );
+			self::$passkey_login_in_progress = false;
+
+			set_transient( 'authentry_passkey_login_' . $user_id, '1', MINUTE_IN_SECONDS );
+
+			$redirect_url = authentry_get( 'redirect_url', home_url( '/' ) );
+
+			/**
+			 * Filter the redirect URL after successful passkey login.
+			 *
+			 * @since 1.0.0
+			 *
+			 * @param string   $redirect_url The target URL.
+			 * @param \WP_User $user         The logged-in user.
+			 */
+			$redirect_url = apply_filters( 'authentry_redirect_url', $redirect_url, $user );
+
+			return [
+				'success'      => true,
+				'redirect_url' => authentry_safe_redirect_url( (string) $redirect_url ),
+			];
+
+		} catch ( \Exception $e ) {
+			self::$passkey_login_in_progress = false;
+			error_log( '[Authentry] Authentication error: ' . $e->getMessage() );
+			return new \WP_Error(
+				'auth_failed',
+				__( 'Authentication failed. Please try again.', 'authentry' )
+			);
+		}
+	}
+
+	// =========================================================================
+	// CREDENTIAL MANAGEMENT
+	// =========================================================================
+
+	/**
+	 * Get all credentials for a user.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  int   $user_id WordPress user ID.
+	 * @return array          Array of credential rows.
+	 */
+	public function get_user_credentials( int $user_id ): array {
+		global $wpdb;
+
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT id, credential_id, device_name, aaguid, created_at, last_used_at
+				 FROM {$wpdb->prefix}authentry_credentials
+				 WHERE user_id = %d
+				 ORDER BY created_at DESC",
+				$user_id
+			),
+			ARRAY_A
+		);
+
+		return $rows ?: [];
+	}
+
+	/**
+	 * Count credentials registered for a user.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  int $user_id WordPress user ID.
+	 * @return int           Number of registered passkeys.
+	 */
+	public function count_user_credentials( int $user_id ): int {
+		global $wpdb;
+
+		return (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT COUNT(*) FROM {$wpdb->prefix}authentry_credentials WHERE user_id = %d",
+				$user_id
+			)
+		);
+	}
+
+	/**
+	 * Delete a credential by ID, verifying ownership.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  int $credential_db_id The DB row ID of the credential.
+	 * @param  int $user_id          The WordPress user ID (ownership check).
+	 * @return bool|\WP_Error        True on success, WP_Error on failure.
+	 */
+	public function delete_credential( int $credential_db_id, int $user_id ) {
+		global $wpdb;
+
+		$row = $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT id, user_id FROM {$wpdb->prefix}authentry_credentials WHERE id = %d LIMIT 1",
+				$credential_db_id
+			),
+			ARRAY_A
+		);
+
+		if ( ! $row ) {
+			return new \WP_Error( 'not_found', __( 'Passkey not found.', 'authentry' ) );
+		}
+
+		if ( (int) $row['user_id'] !== $user_id ) {
+			return new \WP_Error( 'forbidden', __( 'You do not own this passkey.', 'authentry' ) );
+		}
+
+		$result = $wpdb->delete(
+			$wpdb->prefix . 'authentry_credentials',
+			[ 'id' => $credential_db_id, 'user_id' => $user_id ],
+			[ '%d', '%d' ]
+		);
+
+		if ( false === $result ) {
+			return new \WP_Error( 'db_error', __( 'Failed to delete passkey.', 'authentry' ) );
+		}
+
+		return true;
+	}
+
+	/**
+	 * Rename a credential, verifying ownership.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  int    $credential_db_id The DB row ID of the credential.
+	 * @param  int    $user_id          The WordPress user ID.
+	 * @param  string $new_name         The new device name.
+	 * @return string|\WP_Error         The sanitized new name on success, WP_Error on failure.
+	 */
+	public function rename_credential( int $credential_db_id, int $user_id, string $new_name ) {
+		global $wpdb;
+
+		$row = $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT id, user_id FROM {$wpdb->prefix}authentry_credentials WHERE id = %d LIMIT 1",
+				$credential_db_id
+			),
+			ARRAY_A
+		);
+
+		if ( ! $row ) {
+			return new \WP_Error( 'not_found', __( 'Passkey not found.', 'authentry' ) );
+		}
+
+		if ( (int) $row['user_id'] !== $user_id ) {
+			return new \WP_Error( 'forbidden', __( 'You do not own this passkey.', 'authentry' ) );
+		}
+
+		$sanitized_name = sanitize_text_field( $new_name );
+		if ( empty( $sanitized_name ) ) {
+			$sanitized_name = __( 'My Device', 'authentry' );
+		}
+
+		$result = $wpdb->update(
+			$wpdb->prefix . 'authentry_credentials',
+			[ 'device_name' => $sanitized_name ],
+			[ 'id' => $credential_db_id, 'user_id' => $user_id ],
+			[ '%s' ],
+			[ '%d', '%d' ]
+		);
+
+		if ( false === $result ) {
+			return new \WP_Error( 'db_error', __( 'Failed to rename passkey.', 'authentry' ) );
+		}
+
+		return $sanitized_name;
+	}
+
+	// =========================================================================
+	// RATE LIMITING
+	// =========================================================================
+
+	/**
+	 * Check and enforce rate limiting for a given IP address.
+	 *
+	 * Uses a transient keyed by the MD5 of the IP.
+	 * Allows up to 10 requests per minute.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $ip The client IP address.
+	 * @return bool       True if allowed, false if rate limit exceeded.
+	 */
+	public function check_rate_limit( string $ip ): bool {
+		$key   = 'authentry_rate_' . md5( $ip );
+		$count = (int) get_transient( $key );
+
+		if ( $count >= 10 ) {
+			return false;
+		}
+
+		if ( 0 === $count ) {
+			// First request in this window — set with 60 second expiry.
+			set_transient( $key, 1, 60 );
+		} else {
+			// Increment existing counter.
+			// Use object cache increment if available, otherwise read-increment-write.
+			$incremented = false;
+
+			if ( wp_using_ext_object_cache() ) {
+				$group = 'transient';
+				$new   = wp_cache_incr( $key, 1, $group );
+				if ( false !== $new ) {
+					$incremented = true;
+				}
+			}
+
+			if ( ! $incremented ) {
+				set_transient( $key, $count + 1, 60 );
+			}
+		}
+
+		return true;
+	}
+
+	// =========================================================================
+	// HELPERS
+	// =========================================================================
+
+	/**
+	 * Parse the authenticator data (authData) binary structure.
+	 *
+	 * authData layout:
+	 *   [0..31]   rpIdHash          (32 bytes)
+	 *   [32]      flags             (1 byte)
+	 *   [33..36]  signCount         (4 bytes, uint32 big-endian)
+	 *   [37..52]  aaguid            (16 bytes, present if AT flag set)
+	 *   [53..54]  credentialIdLen   (2 bytes, uint16 big-endian)
+	 *   [55..]    credentialId      (credentialIdLen bytes)
+	 *   [..]      credentialPublicKey (CBOR-encoded COSE key)
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $auth_data Raw authData binary.
+	 * @return array|\WP_Error   Parsed fields or WP_Error on failure.
+	 */
+	private function parse_auth_data( string $auth_data ) {
+		$len = strlen( $auth_data );
+
+		if ( $len < 37 ) {
+			return new \WP_Error( 'invalid_auth_data', __( 'authData too short.', 'authentry' ) );
+		}
+
+		$offset = 0;
+
+		$rp_id_hash = substr( $auth_data, $offset, 32 );
+		$offset    += 32;
+
+		$flags  = ord( $auth_data[ $offset ] );
+		$offset += 1;
+
+		$sign_count = $this->read_uint32_be( $auth_data, $offset );
+		$offset    += 4;
+
+		// Attested credential data present only if AT flag (bit 6) is set.
+		if ( ! ( $flags & 0x40 ) ) {
+			return new \WP_Error( 'at_flag_not_set', __( 'No attested credential data in authData.', 'authentry' ) );
+		}
+
+		if ( $offset + 16 > $len ) {
+			return new \WP_Error( 'invalid_auth_data', __( 'authData too short for AAGUID.', 'authentry' ) );
+		}
+
+		$aaguid  = substr( $auth_data, $offset, 16 );
+		$offset += 16;
+
+		if ( $offset + 2 > $len ) {
+			return new \WP_Error( 'invalid_auth_data', __( 'authData too short for credentialIdLength.', 'authentry' ) );
+		}
+
+		$cred_id_len = ( ord( $auth_data[ $offset ] ) << 8 ) | ord( $auth_data[ $offset + 1 ] );
+		$offset     += 2;
+
+		if ( $offset + $cred_id_len > $len ) {
+			return new \WP_Error( 'invalid_auth_data', __( 'authData too short for credentialId.', 'authentry' ) );
+		}
+
+		$credential_id  = substr( $auth_data, $offset, $cred_id_len );
+		$offset        += $cred_id_len;
+
+		// The remainder is the CBOR-encoded credential public key.
+		if ( $offset >= $len ) {
+			return new \WP_Error( 'invalid_auth_data', __( 'authData missing credentialPublicKey.', 'authentry' ) );
+		}
+
+		$cose_key_raw = substr( $auth_data, $offset );
+
+		try {
+			$cose_key = $this->cbor->decode( $cose_key_raw );
+		} catch ( \Exception $e ) {
+			error_log( '[Authentry] COSE decode error: ' . $e->getMessage() );
+			return new \WP_Error(
+				'invalid_cose_key',
+				__( 'Invalid public key data.', 'authentry' )
+			);
+		}
+
+		if ( ! is_array( $cose_key ) ) {
+			return new \WP_Error( 'invalid_cose_key', __( 'COSE key did not decode to a map.', 'authentry' ) );
+		}
+
+		return [
+			'rp_id_hash'                   => $rp_id_hash,
+			'flags'                        => $flags,
+			'sign_count'                   => $sign_count,
+			'aaguid'                       => $aaguid,
+			'credential_id'                => $credential_id,
+			'credential_public_key'      => $cose_key,
+			'credential_public_key_cbor' => $cose_key_raw,
+		];
+	}
+
+	/**
+	 * Decode a credential public key from the database column.
+	 *
+	 * New values are base64-encoded raw COSE CBOR. Values beginning with `{` are treated as
+	 * legacy JSON-encoded maps (binary coordinates may be unusable after that encoding).
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string   $stored Column value from authentry_credentials.public_key.
+	 * @return array|null       COSE key map, or null when decoding fails.
+	 */
+	private function decode_stored_credential_public_key( string $stored ): ?array {
+		$stored = trim( $stored );
+		if ( '' === $stored ) {
+			return null;
+		}
+		if ( '{' === $stored[0] ) {
+			$map = json_decode( $stored, true );
+			return is_array( $map ) ? $map : null;
+		}
+		$cbor = base64_decode( $stored, true );
+		if ( false === $cbor || '' === $cbor ) {
+			return null;
+		}
+		try {
+			$map = $this->cbor->decode( $cbor );
+		} catch ( \Exception $e ) {
+			return null;
+		}
+		return is_array( $map ) ? $map : null;
+	}
+
+	/**
+	 * Read a 4-byte big-endian unsigned integer from a binary string.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $data   Binary data.
+	 * @param  int    $offset Byte offset.
+	 * @return int            The decoded uint32.
+	 */
+	private function read_uint32_be( string $data, int $offset ): int {
+		return ( ord( $data[ $offset ] ) << 24 )
+			 | ( ord( $data[ $offset + 1 ] ) << 16 )
+			 | ( ord( $data[ $offset + 2 ] ) << 8 )
+			 |   ord( $data[ $offset + 3 ] );
+	}
+
+	/**
+	 * Normalise the session token used inside transient option keys.
+	 *
+	 * Tokens are 64 lowercase hex characters from {@see self::generate_session_token()}.
+	 * Any other character is stripped so the lookup key always matches what was stored.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $session_token Raw token from the client or middleware.
+	 * @return string                Exactly 64 hex chars, or empty string when invalid.
+	 */
+	private function sanitize_session_token( string $session_token ): string {
+		$session_token = strtolower( trim( $session_token ) );
+		$session_token = preg_replace( '/[^a-f0-9]/', '', $session_token );
+		return 64 === strlen( $session_token ) ? $session_token : '';
+	}
+
+	/**
+	 * Recover raw WebAuthn challenge bytes from a transient payload.
+	 *
+	 * New challenges are stored with {@see base64_encode()} so the database never holds
+	 * arbitrary binary (UTF-8 / serialisation safe). Older rows may still hold exactly
+	 * 32 raw bytes as a string.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  mixed $stored Value returned from {@see get_transient()} (string or array with a challenge key).
+	 * @return string|false Exactly 32 challenge bytes, or false when unreadable.
+	 */
+	private function normalize_challenge_from_transient_value( $stored ) {
+		$raw = '';
+		if ( is_array( $stored ) ) {
+			$candidate = $stored['challenge'] ?? null;
+			$raw       = is_string( $candidate ) ? $candidate : '';
+		} elseif ( is_string( $stored ) ) {
+			$raw = $stored;
+		}
+		if ( '' === $raw ) {
+			return false;
+		}
+		$decoded = base64_decode( $raw, true );
+		if ( false !== $decoded && 32 === strlen( $decoded ) ) {
+			return $decoded;
+		}
+		if ( 32 === strlen( $raw ) ) {
+			return $raw;
+		}
+		return false;
+	}
+
+	/**
+	 * Normalise a client-supplied session token for challenge lookup (REST, forms).
+	 *
+	 * Delegates to {@see self::sanitize_session_token()} so every entry point uses the same rules.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $session_token Raw token from the HTTP request.
+	 * @return string                Exactly 64 hex characters, or empty string when invalid.
+	 */
+	public function sanitize_challenge_session_token( string $session_token ): string {
+		return $this->sanitize_session_token( $session_token );
+	}
+
+	/**
+	 * Verify that a received origin matches the configured site URL.
+	 *
+	 * Both sides are normalised: trailing slashes stripped, lowercased.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $received_origin The origin string from clientData.
+	 * @return true|\WP_Error          True on success, WP_Error on mismatch.
+	 */
+	private function verify_origin( string $received_origin ) {
+		$site_url = get_site_url();
+		$parsed   = wp_parse_url( $site_url );
+
+		// Build expected origin: scheme://host[:port]
+		$expected_origin = strtolower( $parsed['scheme'] ) . '://' . strtolower( $parsed['host'] );
+		if ( isset( $parsed['port'] ) ) {
+			$expected_origin .= ':' . $parsed['port'];
+		}
+
+		$received_origin_normalized = rtrim( strtolower( $received_origin ), '/' );
+
+		if ( $expected_origin !== $received_origin_normalized ) {
+			error_log( '[Authentry] Origin mismatch. Expected: ' . $expected_origin . ', Got: ' . $received_origin );
+			return new \WP_Error( 'origin_mismatch', __( 'Origin mismatch.', 'authentry' ) );
+		}
+
+		return true;
+	}
+
+	/**
+	 * Verify a base64url-encoded challenge against the stored transient.
+	 *
+	 * Deletes the transient immediately after use (single-use enforcement).
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $session_token          Session token identifying the transient.
+	 * @param  string $received_challenge_b64 base64url-encoded challenge from clientData.
+	 * @return true|\WP_Error                 True on success, WP_Error on failure.
+	 */
+	private function verify_challenge( string $session_token, string $received_challenge_b64, string $expected_purpose = '' ) {
+		$session_token = $this->sanitize_session_token( $session_token );
+		if ( '' === $session_token ) {
+			return new \WP_Error( 'invalid_challenge', __( 'Challenge expired or not found. Please try again.', 'authentry' ) );
+		}
+
+		$transient_key = 'authentry_challenge_' . $session_token;
+		$stored        = get_transient( $transient_key );
+
+		// Delete immediately — single use.
+		delete_transient( $transient_key );
+
+		if ( false === $stored ) {
+			return new \WP_Error( 'invalid_challenge', __( 'Challenge expired or not found. Please try again.', 'authentry' ) );
+		}
+
+		if ( '' !== $expected_purpose ) {
+			$stored_purpose = '';
+			if ( is_array( $stored ) && isset( $stored['purpose'] ) ) {
+				$stored_purpose = (string) $stored['purpose'];
+			}
+			if ( $stored_purpose !== $expected_purpose ) {
+				return new \WP_Error( 'invalid_challenge', __( 'Challenge expired or not found. Please try again.', 'authentry' ) );
+			}
+		}
+
+		$stored_bytes = $this->normalize_challenge_from_transient_value( $stored );
+
+		if ( false === $stored_bytes ) {
+			return new \WP_Error( 'invalid_challenge', __( 'Stored challenge is empty.', 'authentry' ) );
+		}
+
+		$received_bytes = $this->base64url_decode( $received_challenge_b64 );
+
+		if ( false === $received_bytes ) {
+			return new \WP_Error( 'invalid_challenge', __( 'Challenge is not valid base64url.', 'authentry' ) );
+		}
+
+		if ( ! hash_equals( $stored_bytes, $received_bytes ) ) {
+			return new \WP_Error( 'challenge_mismatch', __( 'Challenge mismatch.', 'authentry' ) );
+		}
+
+		return true;
+	}
+
+	/**
+	 * Format a 16-byte raw AAGUID binary as a UUID string.
+	 *
+	 * Format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $aaguid Raw 16-byte binary AAGUID.
+	 * @return string         UUID-formatted string, or empty string on invalid input.
+	 */
+	private function format_aaguid( string $aaguid ): string {
+		if ( strlen( $aaguid ) !== 16 ) {
+			return '';
+		}
+
+		$hex = bin2hex( $aaguid );
+
+		return sprintf(
+			'%s-%s-%s-%s-%s',
+			substr( $hex, 0, 8 ),
+			substr( $hex, 8, 4 ),
+			substr( $hex, 12, 4 ),
+			substr( $hex, 16, 4 ),
+			substr( $hex, 20, 12 )
+		);
+	}
+
+	/**
+	 * Generate a cryptographically random session token.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return string 64-character hex token.
+	 */
+	private function generate_session_token(): string {
+		return bin2hex( random_bytes( 32 ) );
+	}
+
+	/**
+	 * Base64url-encode a binary string.
+	 *
+	 * Replaces + with -, / with _, and removes = padding.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $data Raw binary data.
+	 * @return string       base64url-encoded string.
+	 */
+	public function base64url_encode( string $data ): string {
+		return rtrim( strtr( base64_encode( $data ), '+/', '-_' ), '=' );
+	}
+
+	/**
+	 * Base64url-decode a string into raw binary.
+	 *
+	 * Restores + and / from - and _, then adds = padding as needed.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $data base64url-encoded string.
+	 * @return string|false Decoded binary string, or false on failure.
+	 */
+	public function base64url_decode( string $data ) {
+		// Replace base64url characters with standard base64.
+		$base64 = strtr( $data, '-_', '+/' );
+
+		// Add padding.
+		$remainder = strlen( $base64 ) % 4;
+		if ( $remainder > 0 ) {
+			$base64 .= str_repeat( '=', 4 - $remainder );
+		}
+
+		return base64_decode( $base64, true );
+	}
+
+	/**
+	 * Get the current client IP address.
+	 *
+	 * Checks common proxy headers before falling back to REMOTE_ADDR.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return string The client IP address, or '0.0.0.0' as fallback.
+	 */
+	public function get_client_ip(): string {
+		$headers = [
+			'HTTP_CF_CONNECTING_IP',
+			'HTTP_X_REAL_IP',
+			'HTTP_X_FORWARDED_FOR',
+			'REMOTE_ADDR',
+		];
+
+		foreach ( $headers as $header ) {
+			if ( ! empty( $_SERVER[ $header ] ) ) {
+				// HTTP_X_FORWARDED_FOR can contain a comma-separated list; take the first.
+				$ip = trim( explode( ',', sanitize_text_field( wp_unslash( $_SERVER[ $header ] ) ) )[0] );
+				if ( filter_var( $ip, FILTER_VALIDATE_IP ) ) {
+					return $ip;
+				}
+			}
+		}
+
+		return '0.0.0.0';
+	}
+
+	/**
+	 * Detect a human-readable device name from the User-Agent header.
+	 *
+	 * Returns a sanitized, truncated string suitable for storage.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return string Detected device name, or 'My Device' as fallback.
+	 */
+	public function detect_device_name(): string {
+		$ua = isset( $_SERVER['HTTP_USER_AGENT'] )
+			? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) )
+			: '';
+
+		if ( empty( $ua ) ) {
+			return __( 'My Device', 'authentry' );
+		}
+
+		// Attempt to identify common platforms.
+		$name = 'My Device';
+
+		if ( $this->string_contains( $ua, 'iPhone' ) ) {
+			$name = 'iPhone';
+		} elseif ( $this->string_contains( $ua, 'iPad' ) ) {
+			$name = 'iPad';
+		} elseif ( $this->string_contains( $ua, 'Android' ) ) {
+			$name = 'Android Device';
+		} elseif ( $this->string_contains( $ua, 'Windows' ) ) {
+			$name = 'Windows Device';
+		} elseif ( $this->string_contains( $ua, 'Macintosh' ) || $this->string_contains( $ua, 'Mac OS X' ) ) {
+			$name = 'Mac';
+		} elseif ( $this->string_contains( $ua, 'Linux' ) ) {
+			$name = 'Linux Device';
+		}
+
+		// Append browser hint.
+		if ( $this->string_contains( $ua, 'Chrome' ) && ! $this->string_contains( $ua, 'Edg' ) ) {
+			$name .= ' - Chrome';
+		} elseif ( $this->string_contains( $ua, 'Firefox' ) ) {
+			$name .= ' - Firefox';
+		} elseif ( $this->string_contains( $ua, 'Safari' ) && ! $this->string_contains( $ua, 'Chrome' ) ) {
+			$name .= ' - Safari';
+		} elseif ( $this->string_contains( $ua, 'Edg' ) ) {
+			$name .= ' - Edge';
+		}
+
+		// Truncate to fit DB column.
+		return substr( $name, 0, 200 );
+	}
+
+	/**
+	 * Check whether a given user is allowed to register passkeys
+	 * based on their role and the plugin's allowed-roles setting.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  int $user_id WordPress user ID.
+	 * @return bool         True if the user may register passkeys.
+	 */
+	public function user_can_register_passkey( int $user_id ): bool {
+		$user = get_userdata( $user_id );
+		if ( ! $user ) {
+			return false;
+		}
+
+		$allowed_roles = authentry_get_allowed_roles();
+		if ( empty( $allowed_roles ) ) {
+			return false;
+		}
+
+		$role_allowed = false;
+		foreach ( $user->roles as $role ) {
+			if ( in_array( $role, $allowed_roles, true ) ) {
+				$role_allowed = true;
+				break;
+			}
+		}
+
+		if ( ! $role_allowed ) {
+			return false;
+		}
+
+		return $this->user_satisfies_password_first_requirement( $user_id );
+	}
+
+	/**
+	 * Whether a passkey login is in progress (used to skip password-first tracking on {@see 'wp_login'}).
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return bool True during passkey authentication cookie setup.
+	 */
+	public static function is_passkey_login_in_progress(): bool {
+		return self::$passkey_login_in_progress;
+	}
+
+	/**
+	 * Record that the user authenticated with a password (Security → password-first setting).
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param int $user_id WordPress user ID.
+	 * @return void
+	 */
+	public function mark_password_login_verified( int $user_id ): void {
+		if ( $user_id <= 0 || ! authentry_is_password_first_required() ) {
+			return;
+		}
+
+		update_user_meta( $user_id, 'authentry_password_login_verified', '1' );
+	}
+
+	/**
+	 * Whether the user may enroll a passkey under the password-first security setting.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  int $user_id WordPress user ID.
+	 * @return bool         True when enrollment is allowed.
+	 */
+	public function user_satisfies_password_first_requirement( int $user_id ): bool {
+		if ( ! authentry_is_password_first_required() ) {
+			return true;
+		}
+
+		if ( $this->count_user_credentials( $user_id ) > 0 ) {
+			return true;
+		}
+
+		return '1' === get_user_meta( $user_id, 'authentry_password_login_verified', true );
+	}
+
+	/**
+	 * Generic auth challenge error when no username was submitted (limits enumeration).
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return \WP_Error
+	 */
+	private function auth_challenge_unavailable_error(): \WP_Error {
+		return new \WP_Error(
+			'auth_unavailable',
+			__( 'Unable to sign in with a passkey for those credentials. Try another sign-in method or contact the site administrator.', 'authentry' )
+		);
+	}
+
+	/**
+	 * Build a clear passkey login error when the visitor entered a username or email.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $reason                 One of: no_account, no_passkeys, passkey_mismatch, passkey_not_for_user.
+	 * @param  string $identifier_entered     Username or email the visitor submitted.
+	 * @param  bool   $usernameless_enabled   Whether usernameless passkey login is enabled in settings.
+	 * @param  bool   $username_was_entered   Whether the current attempt included a username/email field value.
+	 * @return \WP_Error
+	 */
+	private function passkey_login_hint_error(
+		string $reason,
+		string $identifier_entered,
+		bool $usernameless_enabled,
+		bool $username_was_entered
+	): \WP_Error {
+		if ( ! $username_was_entered ) {
+			return $this->auth_challenge_unavailable_error();
+		}
+
+		$label = $this->format_login_identifier_label( $identifier_entered );
+
+		if ( 'no_account' === $reason ) {
+			if ( $usernameless_enabled ) {
+				$message = sprintf(
+					/* translators: %s: bold hint to clear the username field (contains HTML). */
+					__(
+						'No passkey login is available for the username or email shown in the form. If you already registered a passkey, %s.',
+						'authentry'
+					),
+					authentry_passkey_clear_username_hint_html( true )
+				);
+			} else {
+				$message = sprintf(
+					/* translators: %s: username or email entered on the login form */
+					__( 'No account matches "%s" for passkey sign-in. Check the username or email and try again.', 'authentry' ),
+					$label
+				);
+			}
+
+			return new \WP_Error( 'passkey_no_account', $message );
+		}
+
+		if ( 'no_passkeys' === $reason ) {
+			if ( $usernameless_enabled ) {
+				$message = sprintf(
+					/* translators: 1: username or email, 2: bold hint (contains HTML). */
+					__(
+						'No passkey is registered for "%1$s". If your passkey belongs to another sign-in name, %2$s. Otherwise sign in with your password and add a passkey from your account.',
+						'authentry'
+					),
+					esc_html( $label ),
+					authentry_passkey_clear_username_hint_html( false )
+				);
+			} else {
+				$message = sprintf(
+					/* translators: %s: username or email entered on the login form */
+					__(
+						'No passkey is registered for "%s". Sign in with your password or use the username or email for the account that has your passkey.',
+						'authentry'
+					),
+					$label
+				);
+			}
+
+			return new \WP_Error( 'passkey_no_passkeys_for_user', $message );
+		}
+
+		if ( 'passkey_mismatch' === $reason ) {
+			if ( $usernameless_enabled ) {
+				$message = sprintf(
+					/* translators: 1: username or email, 2: bold hint (contains HTML). */
+					__(
+						'This passkey does not belong to "%1$s". %2$s.',
+						'authentry'
+					),
+					esc_html( $label ),
+					authentry_passkey_clear_username_hint_html( false )
+				);
+			} else {
+				$message = sprintf(
+					/* translators: %s: username or email entered on the login form */
+					__( 'This passkey does not match "%s". Use the username or email for the account that owns this passkey.', 'authentry' ),
+					$label
+				);
+			}
+
+			$code = 'passkey_username_mismatch';
+		} else {
+			if ( $usernameless_enabled ) {
+				$message = sprintf(
+					/* translators: 1: username or email, 2: bold hint (contains HTML). */
+					__(
+						'This passkey is not registered for "%1$s". %2$s.',
+						'authentry'
+					),
+					esc_html( $label ),
+					authentry_passkey_clear_username_hint_html( false )
+				);
+			} else {
+				$message = sprintf(
+					/* translators: %s: username or email entered on the login form */
+					__( 'This passkey is not registered for "%s". Check the username or email and try again.', 'authentry' ),
+					$label
+				);
+			}
+
+			$code = 'passkey_not_for_user';
+		}
+
+		return new \WP_Error( $code, $message );
+	}
+
+	/**
+	 * Sanitize the username or email label shown in login error messages.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $identifier_entered Raw value from the login form or REST request.
+	 * @return string                     Safe label for sprintf/translation output.
+	 */
+	private function format_login_identifier_label( string $identifier_entered ): string {
+		$identifier_entered = sanitize_text_field( $identifier_entered );
+
+		if ( '' === $identifier_entered ) {
+			return __( 'this account', 'authentry' );
+		}
+
+		if ( is_email( $identifier_entered ) ) {
+			return sanitize_email( $identifier_entered );
+		}
+
+		return sanitize_user( $identifier_entered, true );
+	}
+
+	/**
+	 * WebAuthn user handle for registration: opaque for new accounts, legacy numeric when passkeys already exist.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  int $user_id WordPress user ID.
+	 * @return array{id:mixed,user_id_encoding:string} Handle payload for creation options.
+	 */
+	private function get_registration_user_handle_for_user( int $user_id ): array {
+		if ( $this->count_user_credentials( $user_id ) > 0 ) {
+			return [
+				'id'                => $user_id,
+				'user_id_encoding'  => '',
+			];
+		}
+
+		return [
+			'id'               => $this->get_or_create_opaque_user_handle( $user_id ),
+			'user_id_encoding' => 'base64url',
+		];
+	}
+
+	/**
+	 * Load or create a stable opaque WebAuthn user handle stored in user meta.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  int $user_id WordPress user ID.
+	 * @return string      base64url-encoded 32-byte handle.
+	 */
+	private function get_or_create_opaque_user_handle( int $user_id ): string {
+		$meta_key = 'authentry_webauthn_user_handle';
+		$stored   = get_user_meta( $user_id, $meta_key, true );
+
+		if ( is_string( $stored ) && strlen( $stored ) >= 16 ) {
+			return $stored;
+		}
+
+		try {
+			$handle = $this->base64url_encode( random_bytes( 32 ) );
+		} catch ( \Exception $e ) {
+			error_log( '[Authentry] Failed to generate user handle: ' . $e->getMessage() );
+			return $this->base64url_encode( hash( 'sha256', (string) $user_id . wp_salt( 'auth' ), true ) );
+		}
+
+		update_user_meta( $user_id, $meta_key, $handle );
+
+		return $handle;
+	}
+}

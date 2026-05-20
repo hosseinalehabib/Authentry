@@ -1,0 +1,694 @@
+/**
+ * Authentry — modern admin settings UI.
+ *
+ * Scoped under .authentry-admin-wrap so core admin styles stay predictable.
+ *
+ * @package Authentry
+ * @since   1.0.0
+ */
+
+/* -------------------------------------------------------------------------
+   Design tokens (align with wp-admin, slightly elevated)
+   ------------------------------------------------------------------------- */
+.authentry-admin-wrap {
+	--wpk-surface: #fff;
+	--wpk-surface-muted: #f6f7f7;
+	--wpk-border: #dcdcde;
+	--wpk-border-strong: #c3c4c7;
+	--wpk-text: #1d2327;
+	--wpk-text-muted: #646970;
+	--wpk-accent: #2271b1;
+	--wpk-accent-hover: #135e96;
+	--wpk-radius: 12px;
+	--wpk-radius-sm: 8px;
+	--wpk-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 4px 16px rgba(0, 0, 0, 0.06);
+	--wpk-shadow-lg: 0 4px 24px rgba(0, 0, 0, 0.08);
+	max-width: 1100px;
+	margin-top: 12px;
+}
+
+/* Dark / high-contrast admin themes */
+@media (prefers-color-scheme: dark) {
+	body.admin-color-modern .authentry-admin-wrap,
+	body.admin-color-nightingale .authentry-admin-wrap {
+		--wpk-surface: #1e1e1e;
+		--wpk-surface-muted: #2c2c2c;
+		--wpk-border: #3c434a;
+		--wpk-border-strong: #50575e;
+		--wpk-text: #f0f0f1;
+		--wpk-text-muted: #b7bcc0;
+	}
+}
+
+/* -------------------------------------------------------------------------
+   Hero header
+   ------------------------------------------------------------------------- */
+.authentry-admin-header {
+	margin: 0 0 24px -20px;
+	padding: 32px 28px 36px;
+	background: linear-gradient(135deg, #0f1419 0%, #1d2327 38%, #2271b1 145%);
+	color: #fff;
+	border-radius: 0 var(--wpk-radius) var(--wpk-radius) 0;
+	box-shadow: var(--wpk-shadow-lg);
+}
+
+.authentry-admin-header__inner {
+	max-width: 880px;
+}
+
+.authentry-admin-title {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin: 0 0 8px;
+	padding: 0;
+	font-size: 1.75rem;
+	font-weight: 600;
+	line-height: 1.2;
+	color: #fff;
+	border: none;
+}
+
+.authentry-admin-title__icon {
+	display: block;
+	flex-shrink: 0;
+	width: 32px;
+	height: 32px;
+	font-size: 32px;
+	object-fit: contain;
+	opacity: 0.95;
+}
+
+.authentry-admin-title__text {
+	letter-spacing: -0.02em;
+}
+
+.authentry-tagline {
+	margin: 0;
+	font-size: 15px;
+	line-height: 1.5;
+	color: rgba(255, 255, 255, 0.82);
+	max-width: 42em;
+}
+
+/* -------------------------------------------------------------------------
+   Tab bar
+   ------------------------------------------------------------------------- */
+.authentry-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 0 0 20px;
+	padding: 6px;
+	background: var(--wpk-surface-muted);
+	border: 1px solid var(--wpk-border);
+	border-radius: var(--wpk-radius);
+	box-shadow: var(--wpk-shadow);
+}
+
+.authentry-tab {
+	display: inline-flex;
+	align-items: center;
+	padding: 10px 16px;
+	font-size: 13px;
+	font-weight: 500;
+	text-decoration: none;
+	color: var(--wpk-text-muted);
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: var(--wpk-radius-sm);
+	transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.authentry-tab:hover,
+.authentry-tab:focus {
+	color: var(--wpk-accent);
+	background: var(--wpk-surface);
+	border-color: var(--wpk-border);
+	outline: none;
+	box-shadow: 0 0 0 1px rgba(34, 113, 177, 0.2);
+}
+
+.authentry-tab--active,
+.authentry-tab--active:hover {
+	color: #fff;
+	background: var(--wpk-accent);
+	border-color: var(--wpk-accent);
+	box-shadow: 0 2px 8px rgba(34, 113, 177, 0.35);
+}
+
+.authentry-tab--active:focus {
+	color: #fff;
+	box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.35), 0 2px 8px rgba(34, 113, 177, 0.35);
+}
+
+/* -------------------------------------------------------------------------
+   Main card + form table
+   ------------------------------------------------------------------------- */
+.authentry-tab-content {
+	margin-bottom: 32px;
+}
+
+.authentry-settings-card {
+	background: var(--wpk-surface);
+	border: 1px solid var(--wpk-border);
+	border-radius: var(--wpk-radius);
+	box-shadow: var(--wpk-shadow);
+	padding: 12px 0 28px;
+	overflow: hidden;
+}
+
+.authentry-settings-form .form-table {
+	margin-top: 8px;
+	border-collapse: separate;
+	border-spacing: 0;
+}
+
+.authentry-settings-form .form-table th {
+	width: 240px;
+	padding: 20px 26px 20px 32px;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--wpk-text);
+	vertical-align: middle;
+	border-bottom: 1px solid var(--wpk-border);
+	background: linear-gradient(180deg, var(--wpk-surface-muted) 0%, var(--wpk-surface) 100%);
+}
+
+.authentry-settings-form .form-table td {
+	padding: 20px 32px 20px 24px;
+	border-bottom: 1px solid var(--wpk-border);
+	vertical-align: middle;
+}
+
+.authentry-settings-form .form-table tr:last-child th,
+.authentry-settings-form .form-table tr:last-child td {
+	border-bottom: none;
+}
+
+.authentry-settings-form .description,
+.authentry-settings-form p.description {
+	margin-top: 8px;
+	font-size: 12px;
+	color: var(--wpk-text-muted);
+	line-height: 1.5;
+}
+
+/* -------------------------------------------------------------------------
+   Inputs
+   ------------------------------------------------------------------------- */
+.authentry-admin-wrap .authentry-input.regular-text {
+	min-height: 40px;
+	padding: 6px 12px;
+	font-size: 14px;
+	border-radius: var(--wpk-radius-sm);
+	border-color: var(--wpk-border-strong);
+}
+
+.authentry-admin-wrap .authentry-input--number.small-text {
+	min-height: 40px;
+	padding: 6px 10px;
+	border-radius: var(--wpk-radius-sm);
+}
+
+.authentry-admin-wrap .wp-picker-container .wp-color-result.button {
+	min-height: 36px;
+	border-radius: var(--wpk-radius-sm);
+}
+
+/* -------------------------------------------------------------------------
+   Radio groups (Button position, Button style, …)
+   ------------------------------------------------------------------------- */
+.authentry-radio-group {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	max-width: 560px;
+}
+
+/* Card row shared by radio options (legacy class name kept for consistency). */
+.authentry-field-choice {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	margin: 0 0 10px;
+	padding: 12px 14px;
+	max-width: 520px;
+	background: var(--wpk-surface-muted);
+	border: 1px solid var(--wpk-border);
+	border-radius: var(--wpk-radius-sm);
+	cursor: pointer;
+	transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+
+.authentry-radio-group .authentry-field-choice {
+	margin: 0;
+	max-width: none;
+}
+
+.authentry-field-choice:hover {
+	border-color: var(--wpk-accent);
+	box-shadow: 0 0 0 1px rgba(34, 113, 177, 0.15);
+}
+
+.authentry-field-choice--inline {
+	display: inline-flex;
+	align-items: center;
+	max-width: none;
+	margin-bottom: 0;
+}
+
+/* Radio-specific row: center the custom control with the label text. */
+.authentry-field-choice--radio {
+	position: relative;
+	align-items: center;
+	gap: 14px;
+	padding: 14px 16px;
+}
+
+/* Visually hide the native radio while keeping it keyboard-focusable and in tab order. */
+.authentry-field-choice__input {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	clip-path: inset(50%);
+	white-space: nowrap;
+	border: 0;
+}
+
+/* Outer ring of the custom radio (replaces default browser dot). */
+.authentry-field-choice__indicator {
+	position: relative;
+	flex-shrink: 0;
+	display: grid;
+	place-items: center;
+	width: 22px;
+	height: 22px;
+	border: 2px solid var(--wpk-border-strong);
+	border-radius: 50%;
+	background: var(--wpk-surface);
+	transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+/* Inner dot when this option is selected. */
+.authentry-field-choice__indicator::after {
+	content: '';
+	width: 10px;
+	height: 10px;
+	border-radius: 50%;
+	background: var(--wpk-accent);
+	opacity: 0;
+	transform: scale(0.4);
+	transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.authentry-field-choice__input:checked + .authentry-field-choice__indicator {
+	border-color: var(--wpk-accent);
+	box-shadow: 0 0 0 1px rgba(34, 113, 177, 0.12);
+}
+
+.authentry-field-choice__input:checked + .authentry-field-choice__indicator::after {
+	opacity: 1;
+	transform: scale(1);
+}
+
+/* Keyboard focus on the custom ring (input is clipped, so use adjacent sibling). */
+.authentry-field-choice__input:focus-visible + .authentry-field-choice__indicator {
+	box-shadow: 0 0 0 2px var(--wpk-surface), 0 0 0 4px var(--wpk-accent);
+}
+
+/* Selected card: stronger border and tinted fill (matches modern settings UIs). */
+.authentry-field-choice--radio:has(.authentry-field-choice__input:checked) {
+	border-color: var(--wpk-accent);
+	background: rgba(34, 113, 177, 0.07);
+	box-shadow: 0 0 0 1px rgba(34, 113, 177, 0.22);
+}
+
+.authentry-field-choice__text {
+	font-size: 14px;
+	line-height: 1.45;
+	font-weight: 500;
+	color: var(--wpk-text);
+}
+
+/* -------------------------------------------------------------------------
+   Toggle switches (binary options + role matrix)
+   ------------------------------------------------------------------------- */
+.authentry-toggle {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	vertical-align: middle;
+}
+
+.authentry-toggle--block {
+	display: flex;
+	width: 100%;
+	max-width: 520px;
+	margin: 0 0 12px;
+	padding: 10px 14px;
+	box-sizing: border-box;
+	background: var(--wpk-surface-muted);
+	border: 1px solid var(--wpk-border);
+	border-radius: var(--wpk-radius-sm);
+	transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.authentry-toggle--block:last-child {
+	margin-bottom: 0;
+}
+
+.authentry-toggle--block:hover {
+	border-color: var(--wpk-accent);
+	box-shadow: 0 0 0 1px rgba(34, 113, 177, 0.12);
+}
+
+.authentry-toggle__input {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	clip-path: inset(50%);
+	white-space: nowrap;
+	border: 0;
+}
+
+.authentry-toggle__input:focus + .authentry-toggle__ui .authentry-toggle__track {
+	box-shadow: 0 0 0 2px var(--wpk-surface), 0 0 0 4px var(--wpk-accent);
+}
+
+.authentry-toggle__ui {
+	display: inline-flex;
+	align-items: center;
+	gap: 12px;
+	cursor: pointer;
+	user-select: none;
+}
+
+.authentry-toggle--compact .authentry-toggle__ui {
+	gap: 0;
+}
+
+.authentry-toggle__track {
+	position: relative;
+	width: 46px;
+	height: 26px;
+	flex-shrink: 0;
+	background: var(--wpk-border-strong);
+	border-radius: 999px;
+	transition: background 0.2s ease, box-shadow 0.15s ease;
+}
+
+.authentry-toggle__thumb {
+	position: absolute;
+	top: 3px;
+	left: 3px;
+	width: 20px;
+	height: 20px;
+	background: #fff;
+	border-radius: 50%;
+	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+	transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.authentry-toggle__input:checked + .authentry-toggle__ui .authentry-toggle__track {
+	background: var(--wpk-accent);
+}
+
+.authentry-toggle__input:checked + .authentry-toggle__ui .authentry-toggle__thumb {
+	transform: translateX(20px);
+}
+
+.authentry-toggle__label {
+	font-size: 14px;
+	font-weight: 500;
+	line-height: 1.45;
+	color: var(--wpk-text);
+}
+
+/* -------------------------------------------------------------------------
+   Save button
+   ------------------------------------------------------------------------- */
+.authentry-settings-form .submit {
+	padding: 8px 28px 0;
+	margin-top: 8px;
+	border-top: 1px solid var(--wpk-border);
+}
+
+.authentry-settings-form .authentry-save-button.button-primary {
+	min-height: 40px;
+	padding-left: 24px;
+	padding-right: 24px;
+	font-size: 14px;
+	font-weight: 600;
+	border-radius: var(--wpk-radius-sm);
+	box-shadow: 0 2px 6px rgba(34, 113, 177, 0.25);
+}
+
+.authentry-settings-form .authentry-save-button.button-primary:hover {
+	box-shadow: 0 4px 12px rgba(34, 113, 177, 0.35);
+}
+
+/* -------------------------------------------------------------------------
+   Sticky save footer (settings tabs with long forms)
+   ------------------------------------------------------------------------- */
+.authentry-admin-wrap--sticky-save {
+	padding-bottom: 80px;
+}
+
+.authentry-settings-footer {
+	position: fixed;
+	z-index: 100090;
+	bottom: 0;
+	inset-inline-start: 160px;
+	inset-inline-end: 0;
+	box-sizing: border-box;
+	padding: 12px 20px;
+	background: var( --wpk-surface );
+	border-top: 1px solid var( --wpk-border-strong );
+	box-shadow: 0 -4px 24px rgba( 0, 0, 0, 0.08 );
+}
+
+body.folded.authentry-admin-screen .authentry-settings-footer {
+	inset-inline-start: 36px;
+}
+
+@media screen and ( max-width: 782px ) {
+	body.authentry-admin-screen .authentry-settings-footer {
+		inset-inline-start: 0;
+	}
+}
+
+.authentry-settings-footer__inner {
+	max-width: 1100px;
+	margin-inline-start: auto;
+	margin-inline-end: auto;
+	display: flex;
+	justify-content: flex-end;
+	align-items: center;
+	gap: 12px;
+}
+
+.authentry-sticky-save-button {
+	min-height: 40px;
+	padding-left: 24px;
+	padding-right: 24px;
+	font-size: 14px;
+	font-weight: 600;
+	border-radius: var( --wpk-radius-sm );
+	box-shadow: 0 2px 6px rgba( 34, 113, 177, 0.25 );
+}
+
+.authentry-sticky-save-button:hover {
+	box-shadow: 0 4px 12px rgba( 34, 113, 177, 0.35 );
+}
+
+/* -------------------------------------------------------------------------
+   Integration tab
+   ------------------------------------------------------------------------- */
+.authentry-integration-tab {
+	padding: 20px 24px 28px;
+}
+
+.authentry-info-card {
+	margin-bottom: 20px;
+	padding: 20px 22px;
+	background: var(--wpk-surface-muted);
+	border: 1px solid var(--wpk-border);
+	border-radius: var(--wpk-radius-sm);
+}
+
+.authentry-info-card:last-child {
+	margin-bottom: 0;
+}
+
+.authentry-info-card h2 {
+	margin: 0 0 10px;
+	padding: 0;
+	font-size: 15px;
+	font-weight: 600;
+	color: var(--wpk-text);
+	border: none;
+}
+
+/* Integration tab: subsection titles under the main card heading. */
+.authentry-info-card .authentry-integration-subheading {
+	margin: 1.15em 0 0.35em;
+	padding: 0;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--wpk-text);
+	border: none;
+}
+
+.authentry-info-card h2 + .authentry-integration-subheading {
+	margin-top: 0.25em;
+}
+
+.authentry-info-card p {
+	margin: 0 0 12px;
+	font-size: 13px;
+	color: var(--wpk-text-muted);
+	line-height: 1.55;
+}
+
+.authentry-code-block {
+	display: block;
+	margin: 0;
+	padding: 14px 16px;
+	font-size: 12px;
+	line-height: 1.55;
+	tab-size: 4;
+	white-space: pre-wrap;
+	word-break: break-word;
+	background: #1d2327;
+	color: #f0f0f1;
+	border-radius: var(--wpk-radius-sm);
+	border: 1px solid #3c434a;
+	overflow-x: auto;
+}
+
+.authentry-table {
+	margin-top: 8px;
+	border-radius: var(--wpk-radius-sm);
+	overflow: hidden;
+	font-size: 13px;
+}
+
+.authentry-table th {
+	font-weight: 600;
+}
+
+.authentry-table code {
+	font-size: 12px;
+	padding: 2px 6px;
+	background: var(--wpk-surface);
+	border-radius: 4px;
+	border: 1px solid var(--wpk-border);
+}
+
+/* -------------------------------------------------------------------------
+   Notices inside wrap
+   ------------------------------------------------------------------------- */
+.authentry-admin-wrap .notice {
+	margin-left: 0;
+	margin-right: 0;
+	border-radius: var(--wpk-radius-sm);
+}
+
+/* -------------------------------------------------------------------------
+   Settings layout: main tab content + sidebar (review & support), all tabs
+   ------------------------------------------------------------------------- */
+.authentry-admin-wrap--with-sidebar {
+	max-width: 1240px;
+}
+
+.authentry-settings-layout {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 300px;
+	gap: 24px;
+	align-items: start;
+}
+
+.authentry-settings-layout__main {
+	min-width: 0;
+}
+
+.authentry-settings-sidebar {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.authentry-sidebar-card {
+	margin: 0;
+	background: var(--wpk-surface);
+	border: 1px solid var(--wpk-border);
+	border-radius: var(--wpk-radius);
+	box-shadow: var(--wpk-shadow);
+	padding: 20px 20px 18px;
+}
+
+.authentry-sidebar-card__title {
+	margin: 0 0 12px;
+	padding: 0;
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1.35;
+	color: var(--wpk-text);
+}
+
+.authentry-sidebar-card__text {
+	margin: 0 0 16px;
+	font-size: 13px;
+	line-height: 1.55;
+	color: var(--wpk-text-muted);
+}
+
+.authentry-sidebar-card__actions {
+	margin: 0;
+}
+
+.authentry-sidebar-card__actions .button {
+	display: inline-flex;
+	box-sizing: border-box;
+	width: 100%;
+	justify-content: center;
+	text-align: center;
+}
+
+/* -------------------------------------------------------------------------
+   Responsive
+   ------------------------------------------------------------------------- */
+@media screen and (max-width: 960px) {
+	.authentry-settings-layout {
+		grid-template-columns: 1fr;
+	}
+}
+
+@media screen and (max-width: 782px) {
+	.authentry-settings-form .form-table th,
+	.authentry-settings-form .form-table td {
+		display: block;
+		width: 100%;
+		padding: 14px 20px;
+	}
+
+	.authentry-settings-form .form-table th {
+		padding-bottom: 4px;
+		border-bottom: none;
+	}
+
+	.authentry-admin-header {
+		margin-left: -10px;
+		padding: 22px 18px 26px;
+		border-radius: 0 var(--wpk-radius-sm) var(--wpk-radius-sm) 0;
+	}
+}

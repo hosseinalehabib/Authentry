@@ -1,0 +1,21 @@
+/**
+ * Authentry — admin sidebar menu fingerprint icon.
+ *
+ * Core styles dashicons via `div.wp-menu-image:before` colour; custom `<img>` icons
+ * stay static, so grey artwork looks muddy on the active blue row. These rules
+ * mirror dashicon behaviour: crisp on dark sidebar, high-contrast white when highlighted.
+ */
+
+/* Reset: avoid filter bleed from other admin rules on this menu item only. */
+#adminmenu #toplevel_page_authentry .wp-menu-image img {
+	filter: none;
+	-webkit-filter: none;
+}
+
+/* Active / open parent row: render monochrome icon as white (same visual as dashicons). */
+#adminmenu li.wp-has-current-submenu#toplevel_page_authentry .wp-menu-image img,
+#adminmenu li.current#toplevel_page_authentry .wp-menu-image img {
+	filter: brightness(0) invert(1);
+	-webkit-filter: brightness(0) invert(1);
+	opacity: 1;
+}

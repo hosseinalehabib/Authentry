@@ -1,0 +1,730 @@
+<?php
+/**
+ * REST API endpoints for Authentry.
+ *
+ * Registers and handles all REST routes under the authentry/v1 namespace.
+ *
+ * @package Authentry
+ * @since      1.0.0
+ * @author     Hossein <hi@hossein.uk>
+ */
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * REST API handler class.
+ *
+ * @since  1.0.0
+ * @author Hossein <hi@hossein.uk>
+ */
+class Authentry_API {
+
+	/**
+	 * WebAuthn auth handler.
+	 *
+	 * @since 1.0.0
+	 * @var   Authentry_Auth
+	 */
+	private Authentry_Auth $auth;
+
+	/**
+	 * REST API namespace.
+	 *
+	 * @since 1.0.0
+	 * @var   string
+	 */
+	private const NAMESPACE = 'authentry/v1';
+
+	/**
+	 * Constructor.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  Authentry_Auth $auth Auth handler.
+	 */
+	public function __construct( Authentry_Auth $auth ) {
+		$this->auth = $auth;
+	}
+
+	/**
+	 * Register WordPress hooks.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return void
+	 */
+	public function register_hooks(): void {
+		add_action( 'rest_api_init', [ $this, 'register_routes' ] );
+	}
+
+	/**
+	 * Register all REST API routes.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return void
+	 */
+	public function register_routes(): void {
+		// Registration challenge.
+		register_rest_route(
+			self::NAMESPACE,
+			'/register/challenge',
+			[
+				'methods'             => \WP_REST_Server::CREATABLE,
+				'callback'            => [ $this, 'handle_register_challenge' ],
+				'permission_callback' => [ $this, 'require_logged_in' ],
+			]
+		);
+
+		// Registration verification.
+		register_rest_route(
+			self::NAMESPACE,
+			'/register/verify',
+			[
+				'methods'             => \WP_REST_Server::CREATABLE,
+				'callback'            => [ $this, 'handle_register_verify' ],
+				'permission_callback' => [ $this, 'require_logged_in' ],
+				'args'                => [
+					'credential'   => [
+						'required' => true,
+						'type'     => 'object',
+					],
+					'device_name'  => [
+						'required'          => false,
+						'type'              => 'string',
+						'sanitize_callback' => 'sanitize_text_field',
+						'default'           => 'My Device',
+					],
+					'session_token' => [
+						'required' => true,
+						'type'     => 'string',
+						'sanitize_callback' => 'sanitize_text_field',
+					],
+				],
+			]
+		);
+
+		// Registration challenge for wp-login.php signup (no account yet; option + nonce + rate limit).
+		register_rest_route(
+			self::NAMESPACE,
+			'/register/signup-challenge',
+			[
+				'methods'             => \WP_REST_Server::CREATABLE,
+				'callback'            => [ $this, 'handle_register_signup_challenge' ],
+				'permission_callback' => '__return_true',
+				'args'                => [
+					'provisional_login'   => [
+						'required'          => false,
+						'type'              => 'string',
+						'sanitize_callback' => static function ( $value ) {
+							return sanitize_user( is_string( $value ) ? $value : '', true );
+						},
+					],
+					'provisional_display' => [
+						'required'          => false,
+						'type'              => 'string',
+						'sanitize_callback' => 'sanitize_text_field',
+					],
+				],
+			]
+		);
+
+		// Authentication challenge.
+		register_rest_route(
+			self::NAMESPACE,
+			'/auth/challenge',
+			[
+				'methods'             => \WP_REST_Server::CREATABLE,
+				'callback'            => [ $this, 'handle_auth_challenge' ],
+				'permission_callback' => '__return_true',
+				'args'                => [
+					'username_or_email' => [
+						'required'          => false,
+						'type'              => 'string',
+						'sanitize_callback' => 'sanitize_text_field',
+					],
+				],
+			]
+		);
+
+		// Authentication verification.
+		register_rest_route(
+			self::NAMESPACE,
+			'/auth/verify',
+			[
+				'methods'             => \WP_REST_Server::CREATABLE,
+				'callback'            => [ $this, 'handle_auth_verify' ],
+				'permission_callback' => '__return_true',
+				'args'                => [
+					'credential'    => [
+						'required' => true,
+						'type'     => 'object',
+					],
+					'session_token' => [
+						'required'          => true,
+						'type'              => 'string',
+						'sanitize_callback' => 'sanitize_text_field',
+					],
+					'remember'      => [
+						'required' => false,
+						'type'     => 'boolean',
+						'default'  => false,
+					],
+				],
+			]
+		);
+
+		// Delete credential.
+		register_rest_route(
+			self::NAMESPACE,
+			'/credential/(?P<id>\d+)',
+			[
+				'methods'             => \WP_REST_Server::DELETABLE,
+				'callback'            => [ $this, 'handle_delete_credential' ],
+				'permission_callback' => [ $this, 'require_logged_in' ],
+				'args'                => [
+					'id' => [
+						'required'          => true,
+						'type'              => 'integer',
+						'sanitize_callback' => 'absint',
+						'minimum'           => 1,
+					],
+				],
+			]
+		);
+
+		// Rename credential.
+		register_rest_route(
+			self::NAMESPACE,
+			'/credential/(?P<id>\d+)/rename',
+			[
+				'methods'             => \WP_REST_Server::CREATABLE,
+				'callback'            => [ $this, 'handle_rename_credential' ],
+				'permission_callback' => [ $this, 'require_logged_in' ],
+				'args'                => [
+					'id'          => [
+						'required'          => true,
+						'type'              => 'integer',
+						'sanitize_callback' => 'absint',
+						'minimum'           => 1,
+					],
+					'device_name' => [
+						'required'          => true,
+						'type'              => 'string',
+						'sanitize_callback' => 'sanitize_text_field',
+					],
+				],
+			]
+		);
+
+		// List credentials.
+		register_rest_route(
+			self::NAMESPACE,
+			'/credentials',
+			[
+				'methods'             => \WP_REST_Server::READABLE,
+				'callback'            => [ $this, 'handle_list_credentials' ],
+				'permission_callback' => [ $this, 'require_logged_in' ],
+			]
+		);
+	}
+
+	// =========================================================================
+	// PERMISSION CALLBACKS
+	// =========================================================================
+
+	/**
+	 * Permission callback: require logged-in user.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return bool|\WP_Error True if logged in, WP_Error otherwise.
+	 */
+	public function require_logged_in() {
+		if ( ! is_user_logged_in() ) {
+			return new \WP_Error(
+				'rest_forbidden',
+				__( 'You must be logged in.', 'authentry' ),
+				[ 'status' => 401 ]
+			);
+		}
+		return true;
+	}
+
+	// =========================================================================
+	// ROUTE HANDLERS
+	// =========================================================================
+
+	/**
+	 * Handle POST /register/challenge.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_REST_Request $request The REST request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public function handle_register_challenge( \WP_REST_Request $request ) {
+		$nonce_check = $this->verify_nonce_required( $request );
+		if ( is_wp_error( $nonce_check ) ) {
+			return $nonce_check;
+		}
+
+		// Rate limiting.
+		$ip = $this->auth->get_client_ip();
+		if ( ! $this->auth->check_rate_limit( $ip ) ) {
+			return new \WP_Error(
+				'rate_limit_exceeded',
+				__( 'Too many requests. Please wait a moment and try again.', 'authentry' ),
+				[ 'status' => 429 ]
+			);
+		}
+
+		$user_id = get_current_user_id();
+
+		// Check user is allowed to register passkeys.
+		if ( ! $this->auth->user_can_register_passkey( $user_id ) ) {
+			return new \WP_Error(
+				'not_allowed',
+				__( 'Your account role is not permitted to register passkeys.', 'authentry' ),
+				[ 'status' => 403 ]
+			);
+		}
+
+		$result = $this->auth->generate_registration_challenge( $user_id );
+
+		if ( is_wp_error( $result ) ) {
+			return $this->wp_error_to_rest_error( $result );
+		}
+
+		return new \WP_REST_Response( $result, 200 );
+	}
+
+	/**
+	 * Handle POST /register/signup-challenge (anonymous, wp-login.php register flow).
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_REST_Request $request The REST request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public function handle_register_signup_challenge( \WP_REST_Request $request ) {
+		// Only expose when the admin setting enables the core registration integration.
+		if ( '1' !== authentry_get( 'enable_register_form', '1' ) ) {
+			return new \WP_Error(
+				'feature_disabled',
+				__( 'Passkey signup from the registration form is disabled.', 'authentry' ),
+				[ 'status' => 403 ]
+			);
+		}
+
+		if ( authentry_is_password_first_required() ) {
+			return new \WP_Error(
+				'not_allowed',
+				__( 'Passkey signup is unavailable while password login is required before the first passkey.', 'authentry' ),
+				[ 'status' => 403 ]
+			);
+		}
+
+		// Require an explicit REST nonce (do not treat a missing nonce as valid for this anonymous endpoint).
+		$nonce = $request->get_header( 'X-WP-Nonce' );
+		if ( empty( $nonce ) ) {
+			$nonce = sanitize_text_field( $request->get_param( 'nonce' ) ?? '' );
+		}
+		if ( empty( $nonce ) || false === wp_verify_nonce( $nonce, 'wp_rest' ) ) {
+			return new \WP_Error(
+				'invalid_nonce',
+				__( 'Security check failed. Please refresh the page.', 'authentry' ),
+				[ 'status' => 403 ]
+			);
+		}
+
+		// Shared IP-based throttling with login / registration endpoints.
+		$ip = $this->auth->get_client_ip();
+		if ( ! $this->auth->check_rate_limit( $ip ) ) {
+			return new \WP_Error(
+				'rate_limit_exceeded',
+				__( 'Too many requests. Please wait a moment and try again.', 'authentry' ),
+				[ 'status' => 429 ]
+			);
+		}
+
+		$login_raw   = (string) $request->get_param( 'provisional_login' );
+		$display_raw = (string) $request->get_param( 'provisional_display' );
+
+		$result = $this->auth->generate_signup_registration_challenge( $login_raw, $display_raw );
+
+		if ( is_wp_error( $result ) ) {
+			return $this->wp_error_to_rest_error( $result );
+		}
+
+		return new \WP_REST_Response( $result, 200 );
+	}
+
+	/**
+	 * Handle POST /register/verify.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_REST_Request $request The REST request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public function handle_register_verify( \WP_REST_Request $request ) {
+		// Verify nonce.
+		$nonce_check = $this->verify_nonce_required( $request );
+		if ( is_wp_error( $nonce_check ) ) {
+			return $nonce_check;
+		}
+
+		$user_id       = get_current_user_id();
+		$credential    = $request->get_param( 'credential' );
+		$session_token = $this->auth->sanitize_challenge_session_token( (string) ( $request->get_param( 'session_token' ) ?? '' ) );
+		$device_name   = sanitize_text_field( $request->get_param( 'device_name' ) ?: '' );
+
+		// Auto-detect device name if not provided.
+		if ( empty( $device_name ) ) {
+			$device_name = $this->auth->detect_device_name();
+		}
+
+		if ( ! is_array( $credential ) ) {
+			return new \WP_Error(
+				'invalid_credential',
+				__( 'Invalid credential format.', 'authentry' ),
+				[ 'status' => 400 ]
+			);
+		}
+
+		if ( '' === $session_token ) {
+			return new \WP_Error(
+				'missing_session_token',
+				__( 'Session token is required.', 'authentry' ),
+				[ 'status' => 400 ]
+			);
+		}
+
+		$result = $this->auth->verify_registration( $user_id, $credential, $session_token, $device_name );
+
+		if ( is_wp_error( $result ) ) {
+			return $this->wp_error_to_rest_error( $result );
+		}
+
+		return new \WP_REST_Response( $result, 201 );
+	}
+
+	/**
+	 * Handle POST /auth/challenge.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_REST_Request $request The REST request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public function handle_auth_challenge( \WP_REST_Request $request ) {
+		// Rate limiting.
+		$ip = $this->auth->get_client_ip();
+		if ( ! $this->auth->check_rate_limit( $ip ) ) {
+			return new \WP_Error(
+				'rate_limit_exceeded',
+				__( 'Too many requests. Please wait a moment and try again.', 'authentry' ),
+				[ 'status' => 429 ]
+			);
+		}
+
+		$username_or_email = sanitize_text_field( $request->get_param( 'username_or_email' ) );
+		$usernameless_on   = '1' === authentry_get( 'enable_usernameless_login', '1' );
+
+		if ( empty( $username_or_email ) && ! $usernameless_on ) {
+			return new \WP_Error(
+				'missing_username',
+				__( 'Username or email is required.', 'authentry' ),
+				[ 'status' => 400 ]
+			);
+		}
+
+		$result = $this->auth->generate_auth_challenge( $username_or_email );
+
+		if ( is_wp_error( $result ) ) {
+			return $this->wp_error_to_rest_error( $result );
+		}
+
+		return new \WP_REST_Response( $result, 200 );
+	}
+
+	/**
+	 * Handle POST /auth/verify.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_REST_Request $request The REST request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public function handle_auth_verify( \WP_REST_Request $request ) {
+		// Verify nonce.
+		$nonce_check = $this->verify_nonce( $request );
+		if ( is_wp_error( $nonce_check ) ) {
+			return $nonce_check;
+		}
+
+		$credential    = $request->get_param( 'credential' );
+		$session_token = $this->auth->sanitize_challenge_session_token( (string) ( $request->get_param( 'session_token' ) ?? '' ) );
+		$remember      = (bool) $request->get_param( 'remember' );
+
+		if ( ! is_array( $credential ) ) {
+			return new \WP_Error(
+				'invalid_credential',
+				__( 'Invalid credential format.', 'authentry' ),
+				[ 'status' => 400 ]
+			);
+		}
+
+		if ( empty( $session_token ) ) {
+			return new \WP_Error(
+				'missing_session_token',
+				__( 'Session token is required.', 'authentry' ),
+				[ 'status' => 400 ]
+			);
+		}
+
+		$result = $this->auth->verify_authentication( $credential, $session_token, $remember );
+
+		if ( is_wp_error( $result ) ) {
+			return $this->wp_error_to_rest_error( $result );
+		}
+
+		return new \WP_REST_Response( $result, 200 );
+	}
+
+	/**
+	 * Handle DELETE /credential/{id}.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_REST_Request $request The REST request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public function handle_delete_credential( \WP_REST_Request $request ) {
+		// Verify nonce.
+		$nonce_check = $this->verify_nonce_required( $request );
+		if ( is_wp_error( $nonce_check ) ) {
+			return $nonce_check;
+		}
+
+		$credential_id = absint( $request->get_param( 'id' ) );
+		$user_id       = get_current_user_id();
+
+		$result = $this->auth->delete_credential( $credential_id, $user_id );
+
+		if ( is_wp_error( $result ) ) {
+			return $this->wp_error_to_rest_error( $result );
+		}
+
+		return new \WP_REST_Response( [ 'success' => true ], 200 );
+	}
+
+	/**
+	 * Handle POST /credential/{id}/rename.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_REST_Request $request The REST request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public function handle_rename_credential( \WP_REST_Request $request ) {
+		// Verify nonce.
+		$nonce_check = $this->verify_nonce_required( $request );
+		if ( is_wp_error( $nonce_check ) ) {
+			return $nonce_check;
+		}
+
+		$credential_id = absint( $request->get_param( 'id' ) );
+		$user_id       = get_current_user_id();
+		$device_name   = sanitize_text_field( $request->get_param( 'device_name' ) );
+
+		if ( empty( $device_name ) ) {
+			return new \WP_Error(
+				'missing_device_name',
+				__( 'Device name is required.', 'authentry' ),
+				[ 'status' => 400 ]
+			);
+		}
+
+		$result = $this->auth->rename_credential( $credential_id, $user_id, $device_name );
+
+		if ( is_wp_error( $result ) ) {
+			return $this->wp_error_to_rest_error( $result );
+		}
+
+		return new \WP_REST_Response(
+			[
+				'success'     => true,
+				'device_name' => $result,
+			],
+			200
+		);
+	}
+
+	/**
+	 * Handle GET /credentials.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_REST_Request $request The REST request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public function handle_list_credentials( \WP_REST_Request $request ) {
+		$user_id     = get_current_user_id();
+		$credentials = $this->auth->get_user_credentials( $user_id );
+		$max         = (int) authentry_get( 'max_passkeys', 5 );
+
+		// Strip sensitive data before returning.
+		$safe = array_map(
+			function ( $row ) {
+				return [
+					'id'           => (int) $row['id'],
+					'device_name'  => (string) $row['device_name'],
+					'aaguid'       => (string) $row['aaguid'],
+					'created_at'   => (string) $row['created_at'],
+					'last_used_at' => (string) $row['last_used_at'],
+				];
+			},
+			$credentials
+		);
+
+		return new \WP_REST_Response(
+			[
+				'credentials' => $safe,
+				'count'       => count( $safe ),
+				'max'         => $max,
+			],
+			200
+		);
+	}
+
+	// =========================================================================
+	// HELPERS
+	// =========================================================================
+
+	/**
+	 * Verify the WordPress REST nonce from the request.
+	 *
+	 * Accepts the nonce from the X-WP-Nonce header (standard WP REST)
+	 * or from a 'nonce' body parameter.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_REST_Request $request The REST request.
+	 * @return true|\WP_Error            True on valid nonce, WP_Error on failure.
+	 */
+	private function verify_nonce_required( \WP_REST_Request $request ) {
+		$nonce = $request->get_header( 'X-WP-Nonce' );
+		if ( empty( $nonce ) ) {
+			$nonce = sanitize_text_field( $request->get_param( 'nonce' ) ?? '' );
+		}
+
+		if ( empty( $nonce ) || false === wp_verify_nonce( $nonce, 'wp_rest' ) ) {
+			return new \WP_Error(
+				'invalid_nonce',
+				__( 'Security check failed. Please refresh the page.', 'authentry' ),
+				[ 'status' => 403 ]
+			);
+		}
+
+		return true;
+	}
+
+	/**
+	 * Optional REST nonce check for anonymous routes (auth login still accepts cookie-only clients).
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_REST_Request $request The REST request.
+	 * @return true|\WP_Error            True on valid or missing nonce, WP_Error when invalid.
+	 */
+	private function verify_nonce( \WP_REST_Request $request ) {
+		$nonce = $request->get_header( 'X-WP-Nonce' );
+		if ( empty( $nonce ) ) {
+			$nonce = sanitize_text_field( $request->get_param( 'nonce' ) ?? '' );
+		}
+
+		if ( empty( $nonce ) ) {
+			return true;
+		}
+
+		if ( false === wp_verify_nonce( $nonce, 'wp_rest' ) ) {
+			return new \WP_Error(
+				'invalid_nonce',
+				__( 'Security check failed. Please refresh the page.', 'authentry' ),
+				[ 'status' => 403 ]
+			);
+		}
+
+		return true;
+	}
+
+	/**
+	 * Convert a WP_Error to a WP_REST_Response with an appropriate HTTP status code.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_Error $error The WP_Error instance.
+	 * @return \WP_Error        WP_Error with status data attached.
+	 */
+	private function wp_error_to_rest_error( \WP_Error $error ): \WP_Error {
+		$code = $error->get_error_code();
+
+		$status_map = [
+			'auth_unavailable'              => 400,
+			'passkey_no_account'            => 400,
+			'passkey_no_passkeys_for_user'  => 400,
+			'passkey_username_mismatch'     => 400,
+			'passkey_not_for_user'          => 400,
+			'invalid_user'                  => 400,
+			'no_passkeys'                   => 400,
+			'credential_not_found'          => 400,
+			'not_found'             => 404,
+			'forbidden'             => 403,
+			'not_allowed'           => 403,
+			'feature_disabled'      => 403,
+			'invalid_nonce'         => 403,
+			'invalid_challenge'     => 400,
+			'challenge_mismatch'    => 400,
+			'origin_mismatch'       => 400,
+			'invalid_type'          => 400,
+			'invalid_client_data'   => 400,
+			'invalid_attestation'   => 400,
+			'invalid_auth_data'     => 400,
+			'invalid_public_key'    => 400,
+			'invalid_credential'    => 400,
+			'missing_credential_id' => 400,
+			'missing_username'      => 400,
+			'duplicate_credential'  => 409,
+			'max_passkeys_reached'  => 422,
+			'signature_invalid'     => 401,
+			'replay_attack'         => 401,
+			'unsupported_algorithm' => 400,
+			'rate_limit_exceeded'   => 429,
+			'db_error'              => 500,
+			'rng_failure'           => 500,
+			'registration_failed'   => 500,
+			'auth_failed'           => 500,
+		];
+
+		$status = $status_map[ $code ] ?? 400;
+		$error->add_data( [ 'status' => $status ] );
+
+		return $error;
+	}
+}

@@ -1,0 +1,452 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: Authentry\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-05-20 14:52+0000\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: \n"
+"Language-Team: \n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Domain: authentry\n"
+
+msgid "%1$d of %2$d passkeys registered."
+msgstr ""
+
+msgid "Actions"
+msgstr ""
+
+msgid "Add a passkey"
+msgstr ""
+
+msgid "Add passkey button text"
+msgstr ""
+
+msgid "Adds the passkey button to the WooCommerce “My account” login form alongside the usual username and password fields."
+msgstr ""
+
+msgid "Allowed roles for passkey registration"
+msgstr ""
+
+msgid "Allows discoverable credentials: users can start sign-in with only a passkey when the browser supports it, instead of entering a username first."
+msgstr ""
+
+msgid "Are you sure you want to delete this passkey?"
+msgstr ""
+
+msgid "Attested credential data flag is not set."
+msgstr ""
+
+msgid "authData too short."
+msgstr ""
+
+msgid "authData too short for AAGUID."
+msgstr ""
+
+msgid "authData too short for credentialId."
+msgstr ""
+
+msgid "Authenticating…"
+msgstr ""
+
+msgid "Authentication failed. Please try again."
+msgstr ""
+
+msgid "Authentication rejected: possible cloned authenticator detected."
+msgstr ""
+
+msgid "Authentry"
+msgstr ""
+
+msgid "Authentry - %s"
+msgstr ""
+
+msgid "Available Filters"
+msgstr ""
+
+msgid "Base path:"
+msgstr ""
+
+msgid "Before form"
+msgstr ""
+
+msgid "Button position"
+msgstr ""
+
+msgid "Button style"
+msgstr ""
+
+msgid "Challenge expired or invalid. Please try again."
+msgstr ""
+
+msgid "Challenge expired or not found. Please try again."
+msgstr ""
+
+msgid "Challenge expiry (seconds)"
+msgstr ""
+
+msgid "Challenge mismatch."
+msgstr ""
+
+msgid "Choose a separate “Security Keys” menu item and page, or embed passkey management inside the Account details (edit profile) screen. Applies only when passkeys are shown in My Account."
+msgstr ""
+
+msgid "clear the username field and sign in with your passkey only"
+msgstr ""
+
+msgid "Community and support"
+msgstr ""
+
+msgid "Controls visibility for Chromium-based browsers (Chrome, Brave, Opera, etc.) using client hints."
+msgstr ""
+
+msgid "Controls visibility for Microsoft Edge only (Chromium Edge is detected separately from generic Chrome-family hints where applicable)."
+msgstr ""
+
+msgid "Controls visibility for Mozilla Firefox using client hints."
+msgstr ""
+
+msgid "Controls visibility for Safari and WebKit-based browsers, including many iPhone and iPad browsers."
+msgstr ""
+
+msgid "Controls where the passkey block appears on the default WordPress login screen and the WooCommerce “My account” login form (before fields, after the form, or replacing the password row with a link to show the password again)."
+msgstr ""
+
+msgid "Could not generate a secure challenge."
+msgstr ""
+
+msgid "Created"
+msgstr ""
+
+msgid "Default (filled)"
+msgstr ""
+
+msgid "Delete one credential by numeric row id"
+msgstr ""
+
+msgid "Description"
+msgstr ""
+
+msgid "Device Name"
+msgstr ""
+
+msgid "Device name"
+msgstr ""
+
+msgid "Enable"
+msgstr ""
+
+msgid "Endpoint"
+msgstr ""
+
+msgid "Enjoying Authentry? ⭐"
+msgstr ""
+
+msgid "Fires when do_action( 'authentry_render_button' ) runs in a theme template."
+msgstr ""
+
+msgid "For sign-in and register shortcodes, style may be default, outline, or ghost (same as Appearance)."
+msgstr ""
+
+msgid "Full URL where users land after a successful passkey login. Defaults to your site home page; use My Account, a member area, or any valid URL on this site."
+msgstr ""
+
+msgid "General"
+msgstr ""
+
+msgid "Get authentication challenge"
+msgstr ""
+
+msgid "Get registration challenge during wp-login.php signup (no user yet)"
+msgstr ""
+
+msgid "Get registration challenge for the current user"
+msgstr ""
+
+msgid "Ghost"
+msgstr ""
+
+msgid "How long a WebAuthn challenge remains valid on the server. Shorter values are stricter; longer values tolerate slow networks but widen the window for replay if a challenge leaked."
+msgstr ""
+
+msgid "Human-readable site name shown in the browser or OS passkey picker; defaults to your site title."
+msgstr ""
+
+msgid "If you need setup help, have a question, or run into an issue, open a support thread on WordPress.org. I am happy to help you. 😊"
+msgstr ""
+
+msgid "Integration"
+msgstr ""
+
+msgid "Invalid attestation object structure."
+msgstr ""
+
+msgid "Invalid authenticatorData encoding."
+msgstr ""
+
+msgid "Invalid clientDataJSON encoding."
+msgstr ""
+
+msgid "Invalid credential type."
+msgstr ""
+
+msgid "Invalid public key data."
+msgstr ""
+
+msgid "Invalid signature encoding."
+msgstr ""
+
+msgid "Invalid user."
+msgstr ""
+
+msgid "Last Used"
+msgstr ""
+
+msgid "Leave a five-star review"
+msgstr ""
+
+msgid "Lets customers manage passkeys from their account area. Turn off to hide passkey management in My Account while keeping login and registration passkey features."
+msgstr ""
+
+msgid "Lets the current user register another passkey. Omit label to use the Add passkey button text setting under Appearance."
+msgstr ""
+
+msgid "List credentials for the current user"
+msgstr ""
+
+msgid "Main accent color for the passkey button and related UI; must be a valid hex color."
+msgstr ""
+
+msgid "Manage passkeys (logged-in users)"
+msgstr ""
+
+msgid "Max passkeys per user"
+msgstr ""
+
+msgid "My Account passkeys placement"
+msgstr ""
+
+msgid "My Device"
+msgstr ""
+
+msgid "Never"
+msgstr ""
+
+msgid "No account matches \"%s\" for passkey sign-in. Check the username or email and try again."
+msgstr ""
+
+msgid "No passkey is registered for \"%s\". Sign in with your password or use the username or email for the account that has your passkey."
+msgstr ""
+
+msgid "No passkeys registered yet."
+msgstr ""
+
+msgid "Only users whose role is checked here may register new passkeys from their profile or registration flows. Leave roles unchecked to block passkey enrollment for that role. When WooCommerce is active, Customer and Shop manager are allowed by default until you save different choices here."
+msgstr ""
+
+msgid "Optional: register a passkey now so you can sign in without a password and username next time."
+msgstr ""
+
+msgid "or"
+msgstr ""
+
+msgid "Origin mismatch."
+msgstr ""
+
+msgid "Outputs the same button as the shortcode. Omitted keys fall back to your Appearance and General settings."
+msgstr ""
+
+msgid "Outputs the same UI as [authentry_manage] for logged-in users (list, rename, delete, add)."
+msgstr ""
+
+msgid "Passkey account selection is unavailable. Enter username or email to continue."
+msgstr ""
+
+msgid "Passkey credential (internal)"
+msgstr ""
+
+msgid "Passkey not found."
+msgstr ""
+
+msgid "Passkey not found. It may have been removed."
+msgstr ""
+
+msgid "Passkey registered successfully!"
+msgstr ""
+
+msgid "Passkey registration failed. Please try again."
+msgstr ""
+
+msgid "Passkey registration is not enabled for your account."
+msgstr ""
+
+msgid "Passkey renamed successfully."
+msgstr ""
+
+msgid "Passkeys (Passwordless Login)"
+msgstr ""
+
+msgid "Passkey signup is unavailable while password login is required before the first passkey."
+msgstr ""
+
+msgid "PHP Action Hooks"
+msgstr ""
+
+msgid "Please enter your username or email first."
+msgstr ""
+
+msgid "Primary color"
+msgstr ""
+
+msgid "Process cancelled."
+msgstr ""
+
+msgid "Remove all data on uninstall"
+msgstr ""
+
+msgid "Rename"
+msgstr ""
+
+msgid "Rename a credential (device_name in JSON body)"
+msgstr ""
+
+msgid "Renders the passkey login button. Use in posts, pages, or widgets:"
+msgstr ""
+
+msgid "Replace password field"
+msgstr ""
+
+msgid "Require password login before first passkey setup"
+msgstr ""
+
+msgid "RP ID hash mismatch."
+msgstr ""
+
+msgid "RP ID override"
+msgstr ""
+
+msgid "RP Name"
+msgstr ""
+
+msgid "Runs after the divider, button, and message area on the core login screen. Use it to append custom markup next to the bundled passkey UI."
+msgstr ""
+
+msgid "Save settings"
+msgstr ""
+
+msgid "Security"
+msgstr ""
+
+msgid "Security check failed. Please refresh the page."
+msgstr ""
+
+msgid "Security Keys"
+msgstr ""
+
+msgid "Separate menu item (endpoint)"
+msgstr ""
+
+msgid "Session token is required."
+msgstr ""
+
+msgid "Settings sections"
+msgstr ""
+
+msgid "Show passkey icon on button"
+msgstr ""
+
+msgid "Shows passkey registration on the default WordPress user registration screen so new users can attach a passkey during signup."
+msgstr ""
+
+msgid "Shows passkey registration on the WooCommerce customer registration form when account creation is enabled."
+msgstr ""
+
+msgid "Shows the passkey sign-in control on wp-login.php so users can authenticate without typing a password when their account has a passkey."
+msgstr ""
+
+msgid "Sign-in button text"
+msgstr ""
+
+msgid "Sign in with Passkey"
+msgstr ""
+
+msgid "Stored challenge is empty."
+msgstr ""
+
+msgid "The plugin registers its stylesheet and script on this hook. The register shortcode may fire it when output is built after the normal enqueue point; you can call it from custom code for the same effect."
+msgstr ""
+
+msgid "This passkey does not match \"%s\". Use the username or email for the account that owns this passkey."
+msgstr ""
+
+msgid "This passkey is not registered for \"%s\". Check the username or email and try again."
+msgstr ""
+
+msgid "Too many requests. Please wait a moment and try again."
+msgstr ""
+
+msgid "Unable to sign in with a passkey for those credentials. Try another sign-in method or contact the site administrator."
+msgstr ""
+
+msgid "Unsupported signing algorithm."
+msgstr ""
+
+msgid "Upper limit of credentials each user can store; helps prevent clutter and reduces impact if an account is misused."
+msgstr ""
+
+msgid "Use password instead"
+msgstr ""
+
+msgid "Username or email is required."
+msgstr ""
+
+msgid "Verify authentication and create a session"
+msgstr ""
+
+msgid "Verify registration and store the credential"
+msgstr ""
+
+msgid "Visual style: solid default button, outlined, or minimal “ghost” appearance."
+msgstr ""
+
+msgid "WebAuthn Relying Party ID: normally your registrable domain (e.g. example.com). Change only if you understand passkey scoping and HTTPS requirements."
+msgstr ""
+
+msgid "When disabled, desktop and laptop visitors will not see passkey UI."
+msgstr ""
+
+msgid "When disabled, tablet visitors will not see passkey UI; detection uses the same client hints as other device toggles."
+msgstr ""
+
+msgid "When disabled, visitors detected as phone users will not see passkey buttons or prompts (useful if you want to limit support or testing)."
+msgstr ""
+
+msgid "You do not have sufficient permissions to access this page."
+msgstr ""
+
+msgid "You do not own this passkey."
+msgstr ""
+
+msgid "You have reached the maximum number of passkeys."
+msgstr ""
+
+msgid "You must be logged in."
+msgstr ""
+
+msgid "You must be logged in to manage passkeys."
+msgstr ""
+
+msgid "You must be logged in to register a passkey."
+msgstr ""
+
+msgid "Your account role is not permitted to register passkeys."
+msgstr ""
+
+msgid "Your browser does not support passkeys (WebAuthn). Please use a modern browser such as Chrome, Firefox, Safari, or Edge to manage passkeys."
+msgstr ""
+
+msgid "Your browser does not support passkeys (WebAuthn). Please use a modern browser to register a passkey."
+msgstr ""
+
