@@ -1,6 +1,5 @@
 /**
  * Authentry — Admin JavaScript
- *
  * Handles tab highlighting, colour picker initialisation, and the sticky save footer.
  *
  * @package Authentry
@@ -8,7 +7,52 @@
  * @author  Hossein <hi@hossein.uk>
  */
 ( function ( $ ) {
+
 	'use strict';
+
+	/**
+	 * Setting keys for passkey reminder sub-options (General tab rows).
+	 *
+	 * @since  1.1.0
+	 * @type {string[]}
+	 */
+	const PASSKEY_REMINDER_SUB_FIELD_KEYS = [
+		'passkey_reminder_message',
+		'passkey_reminder_show_admin',
+		'passkey_reminder_show_wc_account',
+		'passkey_reminder_dismiss_mode',
+		'passkey_reminder_show_again',
+		'passkey_reminder_dismiss_days',
+	];
+
+	/**
+	 * Locate a settings table row by its stable field key class.
+	 *
+	 * @since  1.1.0
+	 *
+	 * @param {string} fieldKey Setting key slug from PHP field definitions.
+	 * @returns {HTMLElement|null}
+	 */
+	function getSettingsRow( fieldKey ) {
+		return document.querySelector( '.authentry-field-row--' + fieldKey );
+	}
+
+	/**
+	 * Show or hide one settings table row.
+	 *
+	 * @since  1.1.0
+	 *
+	 * @param {string}  fieldKey Setting key slug.
+	 * @param {boolean} show     Whether the row should be visible.
+	 * @returns {void}
+	 */
+	function toggleSettingsRow( fieldKey, show ) {
+		const row = getSettingsRow( fieldKey );
+
+		if ( row ) {
+			row.classList.toggle( 'authentry-field-row--hidden', ! show );
+		}
+	}
 
 	/**
 	 * Initialise WordPress colour pickers on settings fields.
@@ -59,9 +103,11 @@
 	function initStickySaveButton() {
 		const stickyBtn = document.getElementById( 'authentry-sticky-save' );
 		const submitInput = document.getElementById( 'authentry-save-settings-submit' );
+
 		if ( ! stickyBtn || ! submitInput ) {
 			return;
 		}
+
 		stickyBtn.addEventListener( 'click', function () {
 			submitInput.click();
 		} );
@@ -74,10 +120,9 @@
 	 * @returns {void}
 	 */
 	function initWcMyAccountLocationToggle() {
-		const enableCheckbox = document.getElementById( 'authentry_enable_wc_passkeys_endpoint' );
-		const placementRow   = document.getElementById( 'authentry_wc_my_account_location' );
+		const enableCheckbox = document.getElementById( 'authentry-field-enable_wc_passkeys_endpoint' );
 
-		if ( ! enableCheckbox || ! placementRow ) {
+		if ( ! enableCheckbox ) {
 			return;
 		}
 
@@ -87,11 +132,78 @@
 		 * @returns {void}
 		 */
 		function syncPlacementVisibility() {
-			placementRow.style.display = enableCheckbox.checked ? '' : 'none';
+			toggleSettingsRow( 'wc_my_account_location', enableCheckbox.checked );
 		}
 
 		enableCheckbox.addEventListener( 'change', syncPlacementVisibility );
 		syncPlacementVisibility();
+	}
+
+	/**
+	 * Toggle passkey reminder sub-settings based on master enable and dismiss options.
+	 *
+	 * @since  1.1.0
+	 * @returns {void}
+	 */
+	function initPasskeyReminderSettingsToggle() {
+		const masterCheckbox = document.getElementById( 'authentry-field-enable_passkey_reminder' );
+		const modeInputs     = document.querySelectorAll( '.authentry-passkey-reminder-dismiss-mode' );
+		const showAgainInput = document.querySelector( '.authentry-passkey-reminder-show-again' );
+
+		if ( ! masterCheckbox ) {
+			return;
+		}
+
+		/**
+		 * Resolve whether dismiss is allowed in settings.
+		 *
+		 * @returns {boolean}
+		 */
+		function isDismissAllowed() {
+			let allowed = false;
+
+			modeInputs.forEach( function ( input ) {
+				if ( input.checked && input.value === 'allow_dismiss' ) {
+					allowed = true;
+				}
+			} );
+
+			return allowed;
+		}
+
+		/**
+		 * Sync all passkey reminder dependent rows.
+		 *
+		 * @returns {void}
+		 */
+		function syncReminderSettingsVisibility() {
+			const masterOn       = masterCheckbox.checked;
+			const dismissAllowed = isDismissAllowed();
+			const showAgainOn    = showAgainInput ? showAgainInput.checked : false;
+
+			PASSKEY_REMINDER_SUB_FIELD_KEYS.forEach( function ( fieldKey ) {
+				toggleSettingsRow( fieldKey, masterOn );
+			} );
+
+			if ( ! masterOn ) {
+				return;
+			}
+
+			toggleSettingsRow( 'passkey_reminder_show_again', dismissAllowed );
+			toggleSettingsRow( 'passkey_reminder_dismiss_days', dismissAllowed && showAgainOn );
+		}
+
+		masterCheckbox.addEventListener( 'change', syncReminderSettingsVisibility );
+
+		modeInputs.forEach( function ( input ) {
+			input.addEventListener( 'change', syncReminderSettingsVisibility );
+		} );
+
+		if ( showAgainInput ) {
+			showAgainInput.addEventListener( 'change', syncReminderSettingsVisibility );
+		}
+
+		syncReminderSettingsVisibility();
 	}
 
 	/**
@@ -107,6 +219,7 @@
 		initColorPickers();
 		initStickySaveButton();
 		initWcMyAccountLocationToggle();
+		initPasskeyReminderSettingsToggle();
 	}
 
 	$( document ).ready( boot );

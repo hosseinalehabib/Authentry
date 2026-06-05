@@ -832,6 +832,42 @@
 		},
 
 		/**
+		 * Ensure the password field is editable after “Use password instead” in replace mode.
+		 *
+		 * WordPress core {@see wp-admin/js/user-profile.js} disables #user_pass while its row is
+		 * hidden (`display: none`), which leaves the field greyed out and non-interactive after reveal.
+		 *
+		 * @since   1.0.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @param   {HTMLInputElement|null} passwordInput The login password input, if present.
+		 * @param   {boolean}               editable      True when password login should accept input.
+		 * @returns {void}
+		 */
+		_setReplaceModePasswordEditable: function ( passwordInput, editable ) {
+			// Bail when the form does not expose a password field (custom login markup).
+			if ( ! passwordInput ) {
+				return;
+			}
+
+			if ( editable ) {
+				// Undo WordPress core’s disabled state applied to hidden password inputs.
+				passwordInput.disabled = false;
+				passwordInput.removeAttribute( 'disabled' );
+				passwordInput.readOnly = false;
+				passwordInput.removeAttribute( 'readonly' );
+				passwordInput.setAttribute( 'required', 'required' );
+				passwordInput.setAttribute( 'aria-required', 'true' );
+				passwordInput.focus();
+				return;
+			}
+
+			// Passkey-first view: password is hidden so HTML5 validation must not block submit.
+			passwordInput.removeAttribute( 'required' );
+			passwordInput.removeAttribute( 'aria-required' );
+		},
+
+		/**
 		 * Shared DOM moves for #loginform and WooCommerce’s default login form.
 		 *
 		 * @since   1.0.0
@@ -878,10 +914,7 @@
 			passwordBlock.setAttribute( 'data-authentry-replaced-hidden', '1' );
 			passwordBlock.style.display = 'none';
 
-			if ( passwordInput ) {
-				passwordInput.removeAttribute( 'required' );
-				passwordInput.removeAttribute( 'aria-required' );
-			}
+			Authentry._setReplaceModePasswordEditable( passwordInput, false );
 
 			if ( wrap.getAttribute( 'data-authentry-replace-bound' ) === '1' ) {
 				return;
@@ -904,10 +937,7 @@
 				e.preventDefault();
 				passwordBlock.removeAttribute( 'data-authentry-replaced-hidden' );
 				passwordBlock.style.display = '';
-				if ( passwordInput ) {
-					passwordInput.setAttribute( 'required', 'required' );
-					passwordInput.setAttribute( 'aria-required', 'true' );
-				}
+				Authentry._setReplaceModePasswordEditable( passwordInput, true );
 				wrap.style.display = 'none';
 				if ( ! passkeyToggleRow ) {
 					passkeyToggleRow = document.createElement( 'p' );
@@ -920,10 +950,7 @@
 						ev.preventDefault();
 						passwordBlock.setAttribute( 'data-authentry-replaced-hidden', '1' );
 						passwordBlock.style.display = 'none';
-						if ( passwordInput ) {
-							passwordInput.removeAttribute( 'required' );
-							passwordInput.removeAttribute( 'aria-required' );
-						}
+						Authentry._setReplaceModePasswordEditable( passwordInput, false );
 						wrap.style.display = '';
 						passkeyToggleRow.style.display = 'none';
 					} );

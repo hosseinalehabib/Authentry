@@ -1,0 +1,26 @@
+# Local only — mirrors release.php exclusions (not pushed; .gitignore is excluded from release).
+.release-build/
+release/
+vendor/
+docs/
+tests/
+node_modules/
+composer.json
+composer.lock
+phpcs.xml
+phpcs.xml.dist
+phpunit.xml
+phpunit.xml.dist
+package.json
+package-lock.json
+webpack.config.js
+release.php
+update-pot.php
+.editorconfig
+.gitattributes
+.stylelintrc
+.eslintrc
+.eslintrc.json
+*.md
+*.pdf
+.gitkeep

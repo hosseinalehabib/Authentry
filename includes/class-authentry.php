@@ -77,6 +77,14 @@ class Authentry {
 	private Authentry_Shortcode $shortcode;
 
 	/**
+	 * Passkey setup reminder component.
+	 *
+	 * @since 1.1.0
+	 * @var   Authentry_Passkey_Reminder
+	 */
+	private Authentry_Passkey_Reminder $reminder;
+
+	/**
 	 * WebAuthn auth handler (password-first policy tracking).
 	 *
 	 * @since 1.0.0
@@ -97,7 +105,8 @@ class Authentry {
 	 * @param  Authentry_Login       $login       Login form component.
 	 * @param  Authentry_Register    $register    Register form component.
 	 * @param  Authentry_WooCommerce $woocommerce WooCommerce integration.
-	 * @param  Authentry_Shortcode   $shortcode   Shortcode component.
+	 * @param  Authentry_Shortcode        $shortcode   Shortcode component.
+	 * @param  Authentry_Passkey_Reminder $reminder    Passkey reminder component.
 	 */
 	public function __construct(
 		Authentry_Auth $auth,
@@ -107,7 +116,8 @@ class Authentry {
 		Authentry_Login $login,
 		Authentry_Register $register,
 		Authentry_WooCommerce $woocommerce,
-		Authentry_Shortcode $shortcode
+		Authentry_Shortcode $shortcode,
+		Authentry_Passkey_Reminder $reminder
 	) {
 		$this->auth         = $auth;
 		$this->api          = $api;
@@ -117,6 +127,7 @@ class Authentry {
 		$this->register     = $register;
 		$this->woocommerce  = $woocommerce;
 		$this->shortcode    = $shortcode;
+		$this->reminder     = $reminder;
 	}
 
 	/**
@@ -135,6 +146,7 @@ class Authentry {
 		$this->register->register_hooks();
 		$this->woocommerce->register_hooks();
 		$this->shortcode->register_hooks();
+		$this->reminder->register_hooks();
 
 		// Allow shortcodes and other code to load passkey JS/CSS when output runs after the main enqueue hook.
 		add_action( 'authentry_enqueue_public_assets', [ $this, 'enqueue_public_assets' ] );
@@ -217,6 +229,12 @@ class Authentry {
 				return true;
 			}
 			if ( is_user_logged_in() && $this->is_wc_passkeys_account_context() ) {
+				return true;
+			}
+		}
+
+		if ( is_user_logged_in() && '1' === authentry_get( 'enable_passkey_reminder', '0' ) && '1' === authentry_get( 'passkey_reminder_show_wc_account', '1' ) ) {
+			if ( class_exists( 'WooCommerce' ) && function_exists( 'is_account_page' ) && is_account_page() ) {
 				return true;
 			}
 		}

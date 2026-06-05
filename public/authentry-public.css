@@ -643,6 +643,40 @@ form.woocommerce-form-login p[ data-authentry-replaced-hidden="1" ] {
 	margin: 1em 0;
 }
 
+/* ============================================================
+   PASSKEY SETUP REMINDER (1.1.0)
+   ============================================================ */
+.authentry-passkey-reminder-panel {
+	margin:       0 0 1.25rem;
+	padding:      12px 16px;
+	border-radius: var( --authentry-radius );
+	background:   rgba( 34, 113, 177, 0.08 );
+	border:       1px solid rgba( 34, 113, 177, 0.25 );
+	color:        var( --authentry-text );
+	font-family:  var( --authentry-font );
+	box-sizing:   border-box;
+}
+
+.authentry-passkey-reminder-panel__text,
+.authentry-passkey-reminder-notice__text {
+	margin:      0;
+	font-size:   14px;
+	line-height: 1.5;
+	white-space: pre-line;
+}
+
+.authentry-passkey-reminder-panel__link,
+.authentry-passkey-reminder-panel__dismiss,
+.authentry-passkey-reminder-notice__dismiss {
+	margin-left:     0.75em;
+	font-weight:     600;
+	text-decoration: underline;
+}
+
+.woocommerce-account .authentry-passkey-reminder-panel--woocommerce {
+	margin-bottom: 1.5rem;
+}
+
 @media ( max-width: 600px ) {
 	.woocommerce-account .authentry-wc-account-passkeys .authentry-actions .woocommerce-button {
 		display: block;

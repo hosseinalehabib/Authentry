@@ -3,7 +3,7 @@
  * Plugin Name:       Authentry
  * Plugin URI:        https://hossein.uk/#projects
  * Description:       Passwordless Login for WordPress. Fast, secure, and modern biometric login with fingerprint, Face ID, Touch ID, Windows Hello, and hardware security keys via WebAuthn.
- * Version:           1.0.0
+ * Version:           1.1.1
  * Author:            Hossein
  * Author URI:        https://hossein.uk
  * License:           GPL-2.0+
@@ -11,13 +11,13 @@
  * Domain Path:       /languages
  * Requires at least: 6.0
  * Requires PHP:      7.4
- * Tested up to:      6.9
+ * Tested up to:      7.0
  */
 
 defined( 'ABSPATH' ) || exit;
 
 // Plugin version and path constants.
-define( 'AUTHENTRY_VERSION', '1.0.0' );
+define( 'AUTHENTRY_VERSION', '1.1.1' );
 define( 'AUTHENTRY_PLUGIN_FILE', __FILE__ );
 define( 'AUTHENTRY_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'AUTHENTRY_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -63,7 +63,7 @@ function authentry_darken_hex_color( string $hex, float $ratio = 0.12 ): string 
  * On WordPress.org, core also loads language packs from wp-content/languages/plugins/ just in time.
  * This call registers the path for bundled /languages files in the plugin zip.
  *
- * @since  1.0.1
+ * @since  1.0.0
  * @author Hossein <hi@hossein.uk>
  *
  * @return void
@@ -79,7 +79,7 @@ function authentry_load_textdomain(): void {
 /**
  * Sign-in button label from settings (English default if unset; translate at display when needed).
  *
- * @since  1.0.1
+ * @since  1.0.0
  * @author Hossein <hi@hossein.uk>
  *
  * @return string Sanitized button text.
@@ -198,6 +198,82 @@ function authentry_sanitize_role_slugs( array $roles ): array {
  */
 function authentry_is_password_first_required(): bool {
 	return '1' === authentry_get( 'require_password_first', '0' );
+}
+
+/**
+ * Whether a WordPress user has at least one registered passkey.
+ *
+ * Reads the credentials table and exposes the result via {@see 'authentry_user_has_passkey'}.
+ * Cached user meta `authentry_has_passkey` (`1` or `0`) is kept in sync when credentials change.
+ *
+ * @since  1.1.0
+ * @author Hossein <hi@hossein.uk>
+ *
+ * @param  int $user_id WordPress user ID; defaults to the current user when omitted or zero.
+ * @return bool         True when the user has one or more passkeys.
+ */
+function authentry_user_has_passkey( int $user_id = 0 ): bool {
+	if ( $user_id <= 0 ) {
+		$user_id = get_current_user_id();
+	}
+
+	if ( $user_id <= 0 ) {
+		return false;
+	}
+
+	// Backfill cached meta for sites upgrading from 1.0.0 without rewriting every account.
+	if ( '' === (string) get_user_meta( $user_id, 'authentry_has_passkey', true ) ) {
+		Authentry_Auth::sync_user_has_passkey_meta( $user_id );
+	}
+
+	$has_passkey = Authentry_Auth::user_has_passkey( $user_id );
+
+	/**
+	 * Filter whether a user has registered at least one passkey.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param bool $has_passkey True when credentials exist for the user.
+	 * @param int  $user_id     WordPress user ID.
+	 */
+	return (bool) apply_filters( 'authentry_user_has_passkey', $has_passkey, $user_id );
+}
+
+/**
+ * Echo the passkey setup reminder for the current or specified user.
+ *
+ * Wrapper for {@see 'authentry_render_passkey_reminder'}. Use in theme templates or custom account panels.
+ *
+ * @since  1.1.0
+ * @author Hossein <hi@hossein.uk>
+ *
+ * @param array<string, mixed> $args Optional arguments; see {@see Authentry_Passkey_Reminder::render_reminder()}.
+ * @return void
+ */
+function authentry_render_passkey_reminder( array $args = [] ): void {
+	/**
+	 * Render the passkey setup reminder markup.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param array<string, mixed> $args Render arguments.
+	 */
+	do_action( 'authentry_render_passkey_reminder', $args );
+}
+
+/**
+ * Return passkey setup reminder HTML without echoing it.
+ *
+ * @since  1.1.0
+ * @author Hossein <hi@hossein.uk>
+ *
+ * @param array<string, mixed> $args Optional arguments; see {@see Authentry_Passkey_Reminder::render_reminder()}.
+ * @return string Empty string when no reminder should display.
+ */
+function authentry_get_passkey_reminder_html( array $args = [] ): string {
+	ob_start();
+	authentry_render_passkey_reminder( $args );
+	return (string) ob_get_clean();
 }
 
 /**
@@ -357,7 +433,7 @@ function authentry_get_login_username_selectors(): array {
 /**
  * Allowed HTML for passkey UI fragments built by the plugin (buttons, wrappers, inline SVG icons).
  *
- * @since  1.0.1
+ * @since  1.1.0
  * @author Hossein <hi@hossein.uk>
  *
  * @return array<string, array<string, bool>> wp_kses() allowed tags map.
@@ -426,7 +502,7 @@ function authentry_get_passkey_ui_allowed_html(): array {
 /**
  * Sanitize passkey UI HTML at output time (after filters may modify markup).
  *
- * @since  1.0.1
+ * @since  1.0.0
  * @author Hossein <hi@hossein.uk>
  *
  * @param string $html Raw HTML from plugin templates.
@@ -521,6 +597,7 @@ function authentry_init(): void {
         'class-authentry-register.php',
         'class-authentry-woocommerce.php',
         'class-authentry-shortcode.php',
+        'class-authentry-passkey-reminder.php',
         'class-authentry.php',
     ];
 
@@ -542,6 +619,7 @@ function authentry_init(): void {
     $register    = new Authentry_Register( $auth );
     $woocommerce = new Authentry_WooCommerce( $register );
     $shortcode   = new Authentry_Shortcode( $auth );
+    $reminder    = new Authentry_Passkey_Reminder();
 
     // Bootstrap core.
     $plugin = new Authentry(
@@ -552,7 +630,8 @@ function authentry_init(): void {
         $login,
         $register,
         $woocommerce,
-        $shortcode
+        $shortcode,
+        $reminder
     );
 
     $plugin->run();

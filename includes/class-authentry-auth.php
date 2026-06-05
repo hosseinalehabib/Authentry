@@ -384,6 +384,9 @@ class Authentry_Auth {
 				return new \WP_Error( 'db_error', __( 'Failed to save passkey.', 'authentry' ) );
 			}
 
+			// Keep developer-facing user meta in sync after a successful enrollment.
+			self::sync_user_has_passkey_meta( $user_id );
+
 			return [
 				'success'       => true,
 				'credential_id' => $credential_id_b64,
@@ -913,7 +916,60 @@ class Authentry_Auth {
 			return new \WP_Error( 'db_error', __( 'Failed to delete passkey.', 'authentry' ) );
 		}
 
+		// Refresh cached passkey status when the last credential is removed.
+		self::sync_user_has_passkey_meta( $user_id );
+
 		return true;
+	}
+
+	/**
+	 * Whether a WordPress user has at least one stored passkey credential.
+	 *
+	 * @since  1.1.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  int $user_id WordPress user ID.
+	 * @return bool         True when one or more credentials exist for the user.
+	 */
+	public static function user_has_passkey( int $user_id ): bool {
+		if ( $user_id <= 0 ) {
+			return false;
+		}
+
+		global $wpdb;
+
+		$count = (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT COUNT(*) FROM {$wpdb->prefix}authentry_credentials WHERE user_id = %d",
+				$user_id
+			)
+		);
+
+		return $count > 0;
+	}
+
+	/**
+	 * Sync {@see authentry_has_passkey} user meta and clear reminder dismissal when status changes.
+	 *
+	 * @since  1.1.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  int $user_id WordPress user ID.
+	 * @return void
+	 */
+	public static function sync_user_has_passkey_meta( int $user_id ): void {
+		if ( $user_id <= 0 ) {
+			return;
+		}
+
+		$has_passkey = self::user_has_passkey( $user_id );
+
+		update_user_meta( $user_id, 'authentry_has_passkey', $has_passkey ? '1' : '0' );
+
+		if ( $has_passkey ) {
+			delete_user_meta( $user_id, 'authentry_passkey_reminder_dismissed' );
+			delete_user_meta( $user_id, 'authentry_passkey_reminder_dismissed_at' );
+		}
 	}
 
 	/**
