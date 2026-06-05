@@ -50,7 +50,7 @@ class Authentry_Admin {
 	/**
 	 * Settings section labels (lazy-loaded after {@see 'init'} so translations are valid).
 	 *
-	 * @since  1.0.1
+	 * @since  1.0.0
 	 * @author Hossein <hi@hossein.uk>
 	 *
 	 * @return array<string,string> Tab slug => translated label.
@@ -750,6 +750,66 @@ class Authentry_Admin {
 				'description' => __( 'Full URL where users land after a successful passkey login. Defaults to your site home page; use My Account, a member area, or any valid URL on this site.', 'authentry' ),
 			],
 			[
+				'key'         => 'enable_passkey_reminder',
+				'group'       => Authentry_Settings::GROUP_FEATURES,
+				'label'       => __( 'Remind users without a passkey', 'authentry' ),
+				'type'        => 'checkbox',
+				'default'     => '0',
+				'description' => __( 'Shows a friendly notice to logged-in users who have not registered a passkey yet, encouraging them to add one from their profile.', 'authentry' ),
+			],
+			[
+				'key'         => 'passkey_reminder_message',
+				'group'       => Authentry_Settings::GROUP_PUBLIC,
+				'label'       => __( 'Passkey reminder message', 'authentry' ),
+				'type'        => 'textarea',
+				'default'     => __( 'You have not registered a passkey yet. Add one from your profile to sign in faster and more securely without a password.', 'authentry' ),
+				'description' => __( 'Plain text shown in the built-in reminder. A link to the user profile or WooCommerce account page is added automatically.', 'authentry' ),
+			],
+			[
+				'key'         => 'passkey_reminder_show_admin',
+				'group'       => Authentry_Settings::GROUP_FEATURES,
+				'label'       => __( 'Show passkey reminder in wp-admin', 'authentry' ),
+				'type'        => 'checkbox',
+				'default'     => '1',
+				'description' => __( 'Displays the reminder as an admin notice for eligible users who are signed in to the dashboard.', 'authentry' ),
+			],
+			[
+				'key'         => 'passkey_reminder_show_wc_account',
+				'group'       => Authentry_Settings::GROUP_FEATURES,
+				'label'       => __( 'Show passkey reminder in WooCommerce My Account', 'authentry' ),
+				'type'        => 'checkbox',
+				'default'     => '1',
+				'condition'   => 'woocommerce_active',
+				'description' => __( 'Displays the reminder at the top of the My Account content area on every customer account page (Dashboard, Orders, Downloads, and other tabs). Requires WooCommerce.', 'authentry' ),
+			],
+			[
+				'key'         => 'passkey_reminder_dismiss_mode',
+				'group'       => Authentry_Settings::GROUP_FEATURES,
+				'label'       => __( 'Passkey reminder dismiss behaviour', 'authentry' ),
+				'type'        => 'passkey_reminder_dismiss_mode',
+				'default'     => 'until_passkey',
+				'description' => __( 'Choose whether the reminder stays visible until a passkey is added, or whether users may dismiss it.', 'authentry' ),
+			],
+			[
+				'key'         => 'passkey_reminder_show_again',
+				'group'       => Authentry_Settings::GROUP_FEATURES,
+				'label'       => __( 'Show the reminder again after dismiss', 'authentry' ),
+				'type'        => 'checkbox',
+				'default'     => '0',
+				'input_class' => 'authentry-passkey-reminder-show-again',
+				'description' => __( 'When enabled, a dismissed reminder can reappear after the number of days below. When disabled, dismiss hides the reminder until the user adds a passkey.', 'authentry' ),
+			],
+			[
+				'key'         => 'passkey_reminder_dismiss_days',
+				'group'       => Authentry_Settings::GROUP_FEATURES,
+				'label'       => __( 'Show dismissed reminder again after (days)', 'authentry' ),
+				'type'        => 'number',
+				'default'     => '7',
+				'min'         => '1',
+				'max'         => '365',
+				'description' => __( 'How many days to wait before showing the reminder again after a user dismisses it.', 'authentry' ),
+			],
+			[
 				'key'         => 'visitor_device_mobile',
 				'group'       => Authentry_Settings::GROUP_PUBLIC,
 				'label'       => __( 'Show passkey UI on phones (mobile)', 'authentry' ),
@@ -825,6 +885,32 @@ class Authentry_Admin {
 			if ( ! empty( $field['description'] ) && is_string( $field['description'] ) ) {
 				$field_args['description'] = $field['description'];
 			}
+			if ( isset( $field['min'] ) ) {
+				$field_args['min'] = $field['min'];
+			}
+			if ( isset( $field['max'] ) ) {
+				$field_args['max'] = $field['max'];
+			}
+			if ( ! empty( $field['input_class'] ) && is_string( $field['input_class'] ) ) {
+				$field_args['input_class'] = $field['input_class'];
+			}
+
+			// Stable row hooks for admin JS toggles (Settings API does not output tr id attributes).
+			$row_classes = [
+				'authentry-field-row',
+				'authentry-field-row--' . sanitize_html_class( (string) $field['key'] ),
+			];
+
+			// Initial visibility matches stored values so rows are correct before JS runs.
+			if ( ! Authentry_Settings::is_passkey_reminder_setting_row_visible( (string) $field['key'] ) ) {
+				$row_classes[] = 'authentry-field-row--hidden';
+			}
+
+			if ( 'wc_my_account_location' === $field['key'] && ! Authentry_Settings::is_wc_my_account_location_row_visible() ) {
+				$row_classes[] = 'authentry-field-row--hidden';
+			}
+
+			$field_args['class'] = implode( ' ', $row_classes );
 
 			add_settings_field(
 				'authentry_field_' . $field['key'],
@@ -1140,11 +1226,16 @@ class Authentry_Admin {
 			$aria_label = __( 'Enable', 'authentry' );
 		}
 		$compact = isset( $args['aria_label'] );
+		$input_class = 'authentry-toggle__input';
+		if ( ! empty( $args['input_class'] ) && is_string( $args['input_class'] ) ) {
+			$input_class .= ' ' . esc_attr( trim( $args['input_class'] ) );
+		}
 
 		// Native checkbox stays focusable; track UI is wired via label[for].
 		echo '<span class="authentry-toggle' . ( $compact ? ' authentry-toggle--compact' : '' ) . '">';
 		printf(
-			'<input type="checkbox" class="authentry-toggle__input" id="%1$s" name="%2$s" value="1" aria-label="%3$s" %4$s />',
+			'<input type="checkbox" class="%1$s" id="%2$s" name="%3$s" value="1" aria-label="%4$s" %5$s />',
+			esc_attr( $input_class ),
 			esc_attr( $id ),
 			esc_attr( $name ),
 			esc_attr( $aria_label ),
@@ -1188,6 +1279,28 @@ class Authentry_Admin {
 			esc_attr( $id ),
 			esc_attr( $name ),
 			esc_attr( $value )
+		);
+		$this->render_field_help_text( $args );
+	}
+
+	/**
+	 * Render a multiline textarea field.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  array $args Field arguments.
+	 * @return void
+	 */
+	public function render_field_textarea( array $args ): void {
+		$id    = $this->get_field_html_id( $args );
+		$name  = $this->get_field_input_name( $args );
+		$value = (string) $this->get_field_value( $args );
+		printf(
+			'<textarea id="%1$s" name="%2$s" class="large-text authentry-textarea" rows="4">%3$s</textarea>',
+			esc_attr( $id ),
+			esc_attr( $name ),
+			esc_textarea( $value )
 		);
 		$this->render_field_help_text( $args );
 	}
@@ -1411,6 +1524,48 @@ class Authentry_Admin {
 			echo '<label class="authentry-field-choice authentry-field-choice--radio" for="' . esc_attr( $input_id ) . '">';
 			printf(
 				'<input class="authentry-field-choice__input" type="radio" id="%1$s" name="%2$s" value="%3$s" %4$s />',
+				esc_attr( $input_id ),
+				esc_attr( $name ),
+				esc_attr( $key ),
+				checked( $key, $value, false )
+			);
+			echo '<span class="authentry-field-choice__indicator" aria-hidden="true"></span>';
+			printf(
+				'<span class="authentry-field-choice__text">%s</span>',
+				esc_html( $label )
+			);
+			echo '</label>';
+		}
+
+		echo '</div>';
+		$this->render_field_help_text( $args );
+	}
+
+	/**
+	 * Render passkey reminder dismiss behaviour radio buttons.
+	 *
+	 * @since  1.1.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  array $args Field arguments.
+	 * @return void
+	 */
+	public function render_field_passkey_reminder_dismiss_mode( array $args ): void {
+		$id      = $this->get_field_html_id( $args );
+		$name    = $this->get_field_input_name( $args );
+		$value   = (string) $this->get_field_value( $args );
+		$options = [
+			'until_passkey'  => __( 'Always show until a passkey is added', 'authentry' ),
+			'allow_dismiss'  => __( 'Allow users to dismiss the reminder', 'authentry' ),
+		];
+
+		echo '<div class="authentry-radio-group" role="radiogroup" aria-label="' . esc_attr__( 'Passkey reminder dismiss behaviour', 'authentry' ) . '">';
+
+		foreach ( $options as $key => $label ) {
+			$input_id = $id . '-' . $key;
+			echo '<label class="authentry-field-choice authentry-field-choice--radio" for="' . esc_attr( $input_id ) . '">';
+			printf(
+				'<input class="authentry-field-choice__input authentry-passkey-reminder-dismiss-mode" type="radio" id="%1$s" name="%2$s" value="%3$s" %4$s />',
 				esc_attr( $input_id ),
 				esc_attr( $name ),
 				esc_attr( $key ),
@@ -1781,6 +1936,27 @@ add_filter( 'authentry_login_username_selectors', function( $selectors ) {
 add_filter( 'authentry_render_button_args', function( $args, $defaults ) {
     return $args;
 }, 10, 2 );
+
+// Check whether a user has registered a passkey (also available as user meta authentry_has_passkey).
+add_filter( 'authentry_user_has_passkey', function( $has_passkey, $user_id ) {
+    return $has_passkey;
+}, 10, 2 );
+
+// Control the built-in passkey setup reminder notice.
+add_filter( 'authentry_show_passkey_reminder', function( $show, $user_id ) {
+    return $show;
+}, 10, 2 );
+
+// Change the profile URL linked from the built-in reminder.
+add_filter( 'authentry_passkey_reminder_profile_url', function( $url, $user_id, $context ) {
+    return $url;
+}, 10, 3 );
+
+// Render the reminder inside a custom member panel or template.
+do_action( 'authentry_render_passkey_reminder', [
+    'context' => 'member-dashboard',
+    'force'   => false,
+] );
 AUTHENTRY_INTEGRATION_FILTERS;
 
 		// Example: print the sign-in button from a theme template (arguments override option defaults).
@@ -1825,6 +2001,10 @@ AUTHENTRY_INTEGRATION_ENQUEUE;
 				<p><?php esc_html_e( 'Outputs the same UI as [authentry_manage] for logged-in users (list, rename, delete, add).', 'authentry' ); ?></p>
 				<pre class="authentry-code-block"><?php echo esc_html( $integration_do_render_manage ); ?></pre>
 
+				<h3 class="authentry-integration-subheading"><?php esc_html_e( 'Render the passkey setup reminder in a custom panel', 'authentry' ); ?></h3>
+				<p><?php esc_html_e( 'Outputs the same reminder shown in WooCommerce My Account. Use force => true to display it even when the global reminder setting is disabled.', 'authentry' ); ?></p>
+				<pre class="authentry-code-block"><?php echo esc_html( "do_action( 'authentry_render_passkey_reminder', [\n    'context' => 'member-dashboard',\n    'force'   => false,\n] );\n\n// Or return HTML:\n\$html = authentry_get_passkey_reminder_html( [ 'context' => 'member-dashboard' ] );" ); ?></pre>
+
 				<h3 class="authentry-integration-subheading"><?php esc_html_e( 'After the wp-login.php passkey block', 'authentry' ); ?></h3>
 				<p><?php esc_html_e( 'Runs after the divider, button, and message area on the core login screen. Use it to append custom markup next to the bundled passkey UI.', 'authentry' ); ?></p>
 				<pre class="authentry-code-block"><?php echo esc_html( $integration_after_login_snippet ); ?></pre>
@@ -1848,6 +2028,13 @@ AUTHENTRY_INTEGRATION_ENQUEUE;
 				<p><?php esc_html_e( 'Use reload="0" (or false, no, off) to stay on the page after a successful registration instead of reloading.', 'authentry' ); ?></p>
 				<p><strong><?php esc_html_e( 'Manage passkeys (logged-in users)', 'authentry' ); ?></strong> - <?php esc_html_e( 'Full passkey table: list, rename, delete, and add. Ideal for custom account panels:', 'authentry' ); ?></p>
 				<pre class="authentry-code-block"><?php echo esc_html( '[authentry_manage class="" title=""]' ); ?></pre>
+			</div>
+
+			<div class="authentry-info-card">
+				<h2><?php esc_html_e( 'Passkey status helpers', 'authentry' ); ?></h2>
+				<p><?php esc_html_e( 'Use these helpers to build your own reminders or conditional UI for users who have not added a passkey yet.', 'authentry' ); ?></p>
+				<pre class="authentry-code-block"><?php echo esc_html( "if ( ! authentry_user_has_passkey( \$user_id ) ) {\n    // Show your custom reminder.\n}\n\n// Cached user meta (synced when credentials change): '1' or '0'.\n\$has = get_user_meta( \$user_id, 'authentry_has_passkey', true );\n\n// Dismiss snooze timestamp (when dismiss is allowed):\n\$dismissed_at = get_user_meta( \$user_id, 'authentry_passkey_reminder_dismissed_at', true );" ); ?></pre>
+				<p><?php esc_html_e( 'Built-in dismiss behaviour is configured under Authentry > General: always show until a passkey is added, allow dismiss, optionally re-show after N days.', 'authentry' ); ?></p>
 			</div>
 
 			<div class="authentry-info-card">

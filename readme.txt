@@ -1,14 +1,15 @@
 === Authentry - Face ID, Fingerprint & Passkey Login ===
 Contributors:      hosseinalehabib
-Tags:              passkey, webauthn, passwordless-login, fingerprint, face-id
+Tags:              passkey, webauthn, passwordless-login, fingerprint, login
 Requires at least: 6.0
-Tested up to:      6.9
+Tested up to:      7.0
 Requires PHP:      7.4
-Stable tag:        1.0.0
+Stable tag:        1.1.1
 License:           GPL-2.0+
 License URI:       https://www.gnu.org/licenses/gpl-2.0.html
 
-Passwordless passkey login for WordPress. Let users sign in with a fingerprint, Face ID, Touch ID, or Windows Hello. No password, no friction, no phishing.
+Passwordless passkey login for WordPress using Face ID, fingerprint, Touch ID, and Windows Hello.
+
 
 == Description ==
 
@@ -207,6 +208,7 @@ Step 2 - In `functions.php` or your login class:
 
 `do_action( 'authentry_render_button', $args );`
 `do_action( 'authentry_render_manage', [ 'class' => '', 'title' => '' ] );`
+`do_action( 'authentry_render_passkey_reminder', [ 'context' => 'member-dashboard' ] );`
 
 ### Filters
 
@@ -220,6 +222,19 @@ Step 2 - In `functions.php` or your login class:
 * `authentry_render_manage_args`: adjust args before `authentry_render_manage` output
 * `authentry_render_button_args`: adjust args before `authentry_render_button` output
 * `authentry_login_username_selectors`: CSS selectors for username/email fields on custom login forms
+* `authentry_user_has_passkey`: filter whether a user has at least one registered passkey
+* `authentry_show_passkey_reminder`: control the built-in passkey setup reminder notice
+* `authentry_passkey_reminder_profile_url`: change the profile URL linked from the built-in reminder
+
+**User meta**
+
+* `authentry_has_passkey`: `1` when the user has at least one passkey, otherwise `0` (kept in sync automatically)
+
+**Helper function**
+
+* `authentry_user_has_passkey( $user_id = 0 )`: returns true when the user has registered at least one passkey
+* `authentry_render_passkey_reminder( $args )`: echo the built-in reminder in a custom template or panel
+* `authentry_get_passkey_reminder_html( $args )`: return the reminder HTML as a string
 
 ### Actions
 
@@ -309,19 +324,42 @@ Disable **Enable on WordPress login form** under **Authentry > General** if you 
 
 == Screenshots ==
 
-1. Login form with the Authentry passkey button.
-2. WooCommerce My Account, Security Keys tab.
-3. WP Admin user profile, passkey management table.
-4. Settings page, General tab.
-5. Settings page, Appearance tab.
-6. Settings page, Security tab.
+1. WooCommerce login and register form with the Authentry passkey button.
+2. WordPress login form with the Authentry passkey button.
+3. WordPress register form with the Authentry add passkey button.
+4. Login with Face ID in Windows
+5. WooCommerce My account page in a Separate menu "Security key" to manage passkeys
+6. WooCommerce My account page in edit profile tab to manage passkeys
+7. Wordpress edit profile to see and manage user passkeys
+8. Authentry General settings 
+9. Authentry Appearance settings 
+10. Authentry Security settings 
+11. Authentry Advanced settings 
+12. Authentry Integration for adding to any form and panel
+
 
 == Changelog ==
+
+= 1.1.1 =
+* Fixed password field staying disabled (greyed out and non-editable) after clicking “Use password instead” when Button position is set to “Replace password field”.
+
+= 1.1.0 =
+* Added optional passkey setup reminder notices for users without a registered passkey (Authentry > General).
+* Added `authentry_user_has_passkey()` helper, `authentry_user_has_passkey` filter, and `authentry_has_passkey` user meta for custom integrations.
+* Added `authentry_render_passkey_reminder` action and helper functions for custom account panels.
+* WooCommerce reminder displays inside My Account(if enable in setting).
+* Admin can choose whether the reminder stays visible until a passkey is added, or reappears after a configurable number of days once dismissed.
 
 = 1.0.0 =
 * Initial release.
 
 == Upgrade Notice ==
+
+= 1.1.1 =
+Fixes the login password field not becoming editable after “Use password instead” in Replace password field mode. Update to 1.1.1 if you use that layout.
+
+= 1.1.0 =
+Optional passkey setup reminders and developer helpers for detecting users without passkeys. Enable under Authentry > General when you are ready.
 
 = 1.0.0 =
 Welcome to Authentry Please ensure your site is served over HTTPS before activating the plugin.

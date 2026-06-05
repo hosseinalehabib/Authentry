@@ -214,6 +214,12 @@ class Authentry_Settings {
 
 		$merged = array_merge( $defaults, $current, $incoming );
 
+		// Migrate renamed setting from 1.0.0 beta key when present in saved data.
+		if ( array_key_exists( 'passkey_reminder_show_frontend', $merged ) && ! array_key_exists( 'passkey_reminder_show_wc_account', $incoming ) ) {
+			$merged['passkey_reminder_show_wc_account'] = $merged['passkey_reminder_show_frontend'];
+			unset( $merged['passkey_reminder_show_frontend'] );
+		}
+
 		return self::apply_sanitizers( $group, $merged );
 	}
 
@@ -260,6 +266,7 @@ class Authentry_Settings {
 			'button_text'                => 'Sign in with Passkey',
 			'register_button_text'       => 'Add a passkey',
 			'button_position'            => 'after',
+			'passkey_reminder_message'   => 'You have not registered a passkey yet. Add one from your profile to sign in faster and more securely without a password.',
 			'visitor_device_mobile'      => '1',
 			'visitor_device_tablet'      => '1',
 			'visitor_device_desktop'     => '1',
@@ -285,6 +292,12 @@ class Authentry_Settings {
 			'wc_my_account_location'        => 'edit-account',
 			'button_style'                  => 'default',
 			'show_icon'                     => '1',
+			'enable_passkey_reminder'         => '0',
+			'passkey_reminder_show_admin'     => '1',
+			'passkey_reminder_show_wc_account'=> '1',
+			'passkey_reminder_dismiss_mode'   => 'until_passkey',
+			'passkey_reminder_show_again'     => '0',
+			'passkey_reminder_dismiss_days'   => 7,
 		];
 	}
 
@@ -382,6 +395,7 @@ class Authentry_Settings {
 			$values['button_text']               = sanitize_text_field( (string) ( $values['button_text'] ?? '' ) );
 			$values['register_button_text']      = sanitize_text_field( (string) ( $values['register_button_text'] ?? '' ) );
 			$values['button_position']           = self::sanitize_button_position( (string) ( $values['button_position'] ?? 'after' ) );
+			$values['passkey_reminder_message']  = sanitize_textarea_field( (string) ( $values['passkey_reminder_message'] ?? '' ) );
 
 			foreach ( [
 				'visitor_device_mobile',
@@ -406,12 +420,22 @@ class Authentry_Settings {
 				'enable_wc_register',
 				'enable_wc_passkeys_endpoint',
 				'show_icon',
+				'enable_passkey_reminder',
+				'passkey_reminder_show_admin',
+				'passkey_reminder_show_wc_account',
+				'passkey_reminder_show_again',
 			] as $checkbox_key ) {
 				$values[ $checkbox_key ] = self::sanitize_checkbox_value( $values[ $checkbox_key ] ?? '0' );
 			}
 
 			$values['wc_my_account_location'] = self::sanitize_wc_my_account_location( (string) ( $values['wc_my_account_location'] ?? 'edit-account' ) );
 			$values['button_style']           = self::sanitize_button_style( (string) ( $values['button_style'] ?? 'default' ) );
+			$values['passkey_reminder_dismiss_mode'] = self::sanitize_passkey_reminder_dismiss_mode( (string) ( $values['passkey_reminder_dismiss_mode'] ?? 'until_passkey' ) );
+			$values['passkey_reminder_show_again']   = self::sanitize_checkbox_value( $values['passkey_reminder_show_again'] ?? '0' );
+			$values['passkey_reminder_dismiss_days'] = self::sanitize_passkey_reminder_dismiss_days(
+				$values['passkey_reminder_dismiss_days'] ?? 7,
+				'1' === $values['passkey_reminder_show_again']
+			);
 
 			return $values;
 		}
@@ -470,6 +494,111 @@ class Authentry_Settings {
 	 */
 	private static function sanitize_wc_my_account_location( string $value ): string {
 		return in_array( $value, [ 'endpoint', 'edit-account' ], true ) ? $value : 'edit-account';
+	}
+
+	/**
+	 * Validate passkey reminder dismiss behaviour mode.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param string $value Raw mode slug.
+	 * @return string
+	 */
+	private static function sanitize_passkey_reminder_dismiss_mode( string $value ): string {
+		return in_array( $value, [ 'until_passkey', 'allow_dismiss' ], true ) ? $value : 'until_passkey';
+	}
+
+	/**
+	 * Clamp snooze length after a user dismisses the passkey reminder.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param mixed $value            Raw day count.
+	 * @param bool  $show_again_enabled Whether re-show after dismiss is enabled.
+	 * @return int                     1–365 when re-show is enabled; otherwise stored but ignored at runtime.
+	 */
+	private static function sanitize_passkey_reminder_dismiss_days( $value, bool $show_again_enabled = false ): int {
+		$days = absint( $value );
+		if ( ! $show_again_enabled ) {
+			return max( 1, min( 365, $days > 0 ? $days : 7 ) );
+		}
+
+		return max( 1, min( 365, $days > 0 ? $days : 7 ) );
+	}
+
+	/**
+	 * Passkey reminder sub-settings controlled by the master enable toggle.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @return string[]
+	 */
+	public static function get_passkey_reminder_sub_field_keys(): array {
+		return [
+			'passkey_reminder_message',
+			'passkey_reminder_show_admin',
+			'passkey_reminder_show_wc_account',
+			'passkey_reminder_dismiss_mode',
+			'passkey_reminder_show_again',
+			'passkey_reminder_dismiss_days',
+		];
+	}
+
+	/**
+	 * Whether a passkey reminder settings row should be visible on the General tab.
+	 *
+	 * Dependency chain:
+	 * - All sub-fields require `enable_passkey_reminder`.
+	 * - `passkey_reminder_show_again` and `passkey_reminder_dismiss_days` require dismiss mode `allow_dismiss`.
+	 * - `passkey_reminder_dismiss_days` additionally requires `passkey_reminder_show_again`.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param string $key Setting key for the settings table row.
+	 * @return bool
+	 */
+	public static function is_passkey_reminder_setting_row_visible( string $key ): bool {
+		// Master toggle is always shown when the field is registered.
+		if ( 'enable_passkey_reminder' === $key ) {
+			return true;
+		}
+
+		// Non passkey-reminder fields are unaffected by this helper.
+		if ( ! in_array( $key, self::get_passkey_reminder_sub_field_keys(), true ) ) {
+			return true;
+		}
+
+		// Sub-fields stay hidden until reminders are enabled site-wide.
+		if ( '1' !== (string) self::get( 'enable_passkey_reminder', '0' ) ) {
+			return false;
+		}
+
+		// Dismiss-related options only apply when users may dismiss the notice.
+		if ( in_array( $key, [ 'passkey_reminder_show_again', 'passkey_reminder_dismiss_days' ], true ) ) {
+			if ( 'allow_dismiss' !== (string) self::get( 'passkey_reminder_dismiss_mode', 'until_passkey' ) ) {
+				return false;
+			}
+		}
+
+		// Day count is only relevant when re-show after dismiss is enabled.
+		if ( 'passkey_reminder_dismiss_days' === $key ) {
+			if ( '1' !== (string) self::get( 'passkey_reminder_show_again', '0' ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether the WooCommerce My Account placement row should be visible.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return bool
+	 */
+	public static function is_wc_my_account_location_row_visible(): bool {
+		return '1' === (string) self::get( 'enable_wc_passkeys_endpoint', '1' );
 	}
 }
 
