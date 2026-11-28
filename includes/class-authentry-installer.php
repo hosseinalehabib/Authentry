@@ -122,6 +122,10 @@ class Authentry_Installer {
 
 		// Fast path: already on the current schema version.
 		if ( '' !== $installed && version_compare( $installed, self::DB_VERSION, '>=' ) ) {
+			// Keep the display/version option aligned when only the plugin header bumped.
+			if ( (string) get_option( 'authentry_version', '' ) !== AUTHENTRY_VERSION ) {
+				update_option( 'authentry_version', AUTHENTRY_VERSION );
+			}
 			return;
 		}
 
