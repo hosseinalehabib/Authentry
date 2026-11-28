@@ -109,7 +109,7 @@ class Authentry_Auth {
 		try {
 			$challenge_bytes = random_bytes( 32 );
 		} catch ( \Exception $e ) {
-			error_log( '[Authentry] Failed to generate random bytes: ' . $e->getMessage() );
+			authentry_log( 'Failed to generate random bytes', [ 'error' => $e->getMessage() ] );
 			return new \WP_Error( 'rng_failure', __( 'Could not generate a secure challenge.', 'authentry' ) );
 		}
 
@@ -213,7 +213,7 @@ class Authentry_Auth {
 			$challenge_bytes   = random_bytes( 32 );
 			$user_handle_bytes = random_bytes( 32 );
 		} catch ( \Exception $e ) {
-			error_log( '[Authentry] Failed to generate random bytes: ' . $e->getMessage() );
+			authentry_log( 'Failed to generate random bytes', [ 'error' => $e->getMessage() ] );
 			return new \WP_Error( 'rng_failure', __( 'Could not generate a secure challenge.', 'authentry' ) );
 		}
 
@@ -429,7 +429,7 @@ class Authentry_Auth {
 			);
 
 			if ( false === $inserted ) {
-				error_log( '[Authentry] DB insert failed: ' . $wpdb->last_error );
+				authentry_log( 'DB insert failed', [ 'error' => $wpdb->last_error ] );
 				return new \WP_Error( 'db_error', __( 'Failed to save passkey.', 'authentry' ) );
 			}
 
@@ -443,7 +443,7 @@ class Authentry_Auth {
 			];
 
 		} catch ( \Throwable $e ) {
-			error_log( '[Authentry] Registration error: ' . $e->getMessage() );
+			authentry_log( 'Registration error', [ 'error' => $e->getMessage() ] );
 			return new \WP_Error(
 				'registration_failed',
 				__( 'Passkey registration failed. Please try again.', 'authentry' )
@@ -579,7 +579,7 @@ class Authentry_Auth {
 		try {
 			$challenge_bytes = random_bytes( 32 );
 		} catch ( \Exception $e ) {
-			error_log( '[Authentry] Failed to generate random bytes: ' . $e->getMessage() );
+			authentry_log( 'Failed to generate random bytes', [ 'error' => $e->getMessage() ] );
 			return new \WP_Error( 'rng_failure', __( 'Could not generate a secure challenge.', 'authentry' ) );
 		}
 
@@ -929,9 +929,12 @@ class Authentry_Auth {
 			// If either counter is non-zero, the new value must be strictly greater.
 			if ( $stored_sign_count > 0 || $new_sign_count > 0 ) {
 				if ( $new_sign_count <= $stored_sign_count ) {
-					error_log(
-						'[Authentry] Sign count replay attack detected. Stored: '
-						. $stored_sign_count . ', Received: ' . $new_sign_count
+					authentry_log(
+						'Sign count replay detected',
+						[
+							'stored'   => $stored_sign_count,
+							'received' => $new_sign_count,
+						]
 					);
 					$replay_error = new \WP_Error(
 						'replay_attack',
@@ -1025,7 +1028,7 @@ class Authentry_Auth {
 
 		} catch ( \Throwable $e ) {
 			self::$passkey_login_in_progress = false;
-			error_log( '[Authentry] Authentication error: ' . $e->getMessage() );
+			authentry_log( 'Authentication error', [ 'error' => $e->getMessage() ] );
 			return new \WP_Error(
 				'auth_failed',
 				__( 'Authentication failed. Please try again.', 'authentry' )
@@ -1405,9 +1408,16 @@ class Authentry_Auth {
 			return new \WP_Error( 'forbidden', __( 'You do not own this passkey.', 'authentry' ) );
 		}
 
-		$sanitized_name = sanitize_text_field( $new_name );
-		if ( empty( $sanitized_name ) ) {
-			$sanitized_name = __( 'My Device', 'authentry' );
+		$sanitized_name = trim( sanitize_text_field( $new_name ) );
+		if ( '' === $sanitized_name ) {
+			return new \WP_Error( 'invalid_name', __( 'Passkey name cannot be empty.', 'authentry' ) );
+		}
+
+		// Cap display length so UI tables and DB VARCHAR stay tidy.
+		if ( function_exists( 'mb_substr' ) ) {
+			$sanitized_name = mb_substr( $sanitized_name, 0, 100 );
+		} else {
+			$sanitized_name = substr( $sanitized_name, 0, 100 );
 		}
 
 		$result = $wpdb->update(
@@ -1548,7 +1558,7 @@ class Authentry_Auth {
 		try {
 			$cose_key = $this->cbor->decode( $cose_key_raw );
 		} catch ( \Exception $e ) {
-			error_log( '[Authentry] COSE decode error: ' . $e->getMessage() );
+			authentry_log( 'COSE decode error', [ 'error' => $e->getMessage() ] );
 			return new \WP_Error(
 				'invalid_cose_key',
 				__( 'Invalid public key data.', 'authentry' )
@@ -1708,9 +1718,12 @@ class Authentry_Auth {
 			}
 		}
 
-		error_log(
-			'[Authentry] Origin mismatch. Received: ' . $received_origin_normalized
-			. '; Allowed: ' . implode( ', ', $allowed )
+		authentry_log(
+			'Origin mismatch',
+			[
+				'received' => $received_origin_normalized,
+				'allowed'  => $allowed,
+			]
 		);
 
 		return new \WP_Error( 'origin_mismatch', __( 'Origin mismatch.', 'authentry' ) );
@@ -2669,7 +2682,7 @@ class Authentry_Auth {
 		try {
 			$handle = $this->base64url_encode( random_bytes( 32 ) );
 		} catch ( \Exception $e ) {
-			error_log( '[Authentry] Failed to generate user handle: ' . $e->getMessage() );
+			authentry_log( 'Failed to generate user handle', [ 'error' => $e->getMessage() ] );
 			return $this->base64url_encode( hash( 'sha256', (string) $user_id . wp_salt( 'auth' ), true ) );
 		}
 

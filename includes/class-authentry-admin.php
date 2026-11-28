@@ -1083,7 +1083,7 @@ class Authentry_Admin {
 				'key'         => 'challenge_expiry',
 				'group'       => Authentry_Settings::GROUP_SECURITY,
 				'default'     => '300',
-				'min'         => '30',
+				'min'         => '60',
 				'max'         => '3600',
 				'description' => __( 'How long a WebAuthn challenge remains valid on the server. Shorter values are stricter; longer values tolerate slow networks but widen the window for replay if a challenge leaked.', 'authentry' ),
 			]
