@@ -313,6 +313,7 @@ class Authentry_Settings {
 			'require_password_first'       => '0',
 			'run_authenticate_filter'      => '1',
 			'detailed_login_errors'        => '0',
+			'user_verification'            => 'preferred',
 			'rate_limit_max'               => 10,
 			'rate_limit_window'            => 60,
 			'ip_source'                    => 'remote_addr',
@@ -457,6 +458,7 @@ class Authentry_Settings {
 		$values['require_password_first']   = self::sanitize_checkbox_value( $values['require_password_first'] ?? '0' );
 		$values['run_authenticate_filter']  = self::sanitize_checkbox_value( $values['run_authenticate_filter'] ?? '1' );
 		$values['detailed_login_errors']    = self::sanitize_checkbox_value( $values['detailed_login_errors'] ?? '0' );
+		$values['user_verification']        = self::sanitize_user_verification( (string) ( $values['user_verification'] ?? 'preferred' ) );
 		$values['rate_limit_max']           = max( 3, min( 100, absint( $values['rate_limit_max'] ?? 10 ) ) );
 		$values['rate_limit_window']        = max( 10, min( 3600, absint( $values['rate_limit_window'] ?? 60 ) ) );
 		$values['ip_source']                = self::sanitize_ip_source( (string) ( $values['ip_source'] ?? 'remote_addr' ) );
@@ -481,6 +483,20 @@ class Authentry_Settings {
 		$allowed = [ 'remote_addr', 'cloudflare', 'x_forwarded_for', 'x_real_ip' ];
 		$value   = sanitize_key( $value );
 		return in_array( $value, $allowed, true ) ? $value : 'remote_addr';
+	}
+
+	/**
+	 * Sanitize WebAuthn userVerification setting.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $value Raw value.
+	 * @return string        preferred|required.
+	 */
+	private static function sanitize_user_verification( string $value ): string {
+		$value = sanitize_key( $value );
+		return in_array( $value, [ 'preferred', 'required' ], true ) ? $value : 'preferred';
 	}
 
 	/**

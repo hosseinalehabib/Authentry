@@ -1135,6 +1135,20 @@ class Authentry_Admin {
 		);
 
 		add_settings_field(
+			'authentry_user_verification',
+			esc_html__( 'User verification', 'authentry' ),
+			[ $this, 'render_field_user_verification' ],
+			$page,
+			$section,
+			[
+				'key'         => 'user_verification',
+				'group'       => Authentry_Settings::GROUP_SECURITY,
+				'default'     => 'preferred',
+				'description' => __( 'Preferred accepts a touch-only security key. Required demands a PIN, fingerprint, or face check on the device.', 'authentry' ),
+			]
+		);
+
+		add_settings_field(
 			'authentry_rate_limit_max',
 			esc_html__( 'Rate limit max requests', 'authentry' ),
 			[ $this, 'render_field_number' ],
@@ -1406,6 +1420,37 @@ class Authentry_Admin {
 	 * @param  array $args Field arguments.
 	 * @return void
 	 */
+	/**
+	 * Render the user verification select field.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  array $args Field arguments.
+	 * @return void
+	 */
+	public function render_field_user_verification( array $args ): void {
+		$id    = $this->get_field_html_id( $args );
+		$name  = $this->get_field_input_name( $args );
+		$value = (string) $this->get_field_value( $args );
+		$opts  = [
+			'preferred' => __( 'Preferred (default)', 'authentry' ),
+			'required'  => __( 'Required (PIN / biometric)', 'authentry' ),
+		];
+
+		echo '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $name ) . '" class="authentry-input">';
+		foreach ( $opts as $opt_value => $label ) {
+			printf(
+				'<option value="%1$s" %2$s>%3$s</option>',
+				esc_attr( $opt_value ),
+				selected( $value, $opt_value, false ),
+				esc_html( $label )
+			);
+		}
+		echo '</select>';
+		$this->render_field_help_text( $args );
+	}
+
 	public function render_field_ip_source( array $args ): void {
 		$id      = $this->get_field_html_id( $args );
 		$name    = $this->get_field_input_name( $args );

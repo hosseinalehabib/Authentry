@@ -397,6 +397,7 @@ class Authentry {
 				'usePasswordInstead' => esc_html__( 'Use password instead', 'authentry' ),
 				'usePasskeyInstead'  => esc_html__( 'Use passkey instead', 'authentry' ),
 				'clearUsernameHint'  => esc_html__( 'If you already registered a passkey, clear the username field and sign in with your passkey only.', 'authentry' ),
+				'alreadyHasPasskey'  => esc_html__( 'This device already has a passkey for your account.', 'authentry' ),
 			],
 		];
 

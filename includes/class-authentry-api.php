@@ -799,6 +799,7 @@ class Authentry_API {
 			'signature_invalid'     => 401,
 			'replay_attack'         => 401,
 			'login_blocked'         => 403,
+			'uv_required'           => 400,
 			'unsupported_algorithm' => 400,
 			'rate_limit_exceeded'   => 429,
 			'db_error'              => 500,

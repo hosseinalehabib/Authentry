@@ -115,13 +115,15 @@ class Authentry_Auth {
 
 		$session_token = $this->generate_session_token();
 		$expiry        = (int) authentry_get( 'challenge_expiry', 300 );
+		$uv            = $this->get_user_verification_setting();
 
 		// Store base64-encoded challenge so the options table never holds arbitrary binary (UTF-8 / serialisation safe).
 		set_transient(
 			'authentry_challenge_' . $session_token,
 			[
-				'challenge' => base64_encode( $challenge_bytes ),
-				'purpose'   => 'register',
+				'challenge'   => base64_encode( $challenge_bytes ),
+				'purpose'     => 'register',
+				'uv_required' => ( 'required' === $uv ),
 			],
 			$expiry
 		);
@@ -130,6 +132,15 @@ class Authentry_Auth {
 		$rp_name = authentry_get( 'rp_name', get_bloginfo( 'name' ) );
 
 		$user_handle = $this->get_registration_user_handle_for_user( $user_id );
+
+		// Exclude existing credentials so the same authenticator cannot register twice.
+		$exclude = [];
+		foreach ( $this->get_user_credentials( $user_id ) as $cred_row ) {
+			$exclude[] = [
+				'id'   => (string) $cred_row['credential_id'],
+				'type' => 'public-key',
+			];
+		}
 
 		$options = [
 			'challenge'     => $this->base64url_encode( $challenge_bytes ),
@@ -142,6 +153,18 @@ class Authentry_Auth {
 				'name'        => $user->user_login,
 				'displayName' => $user->display_name,
 			],
+			'pubKeyCredParams' => [
+				[ 'type' => 'public-key', 'alg' => -7 ],
+				[ 'type' => 'public-key', 'alg' => -257 ],
+			],
+			'authenticatorSelection' => [
+				'residentKey'        => 'preferred',
+				'requireResidentKey' => false,
+				'userVerification'   => $uv,
+			],
+			'attestation'        => 'none',
+			'excludeCredentials' => $exclude,
+			'userVerification'   => $uv,
 		];
 
 		if ( ! empty( $user_handle['user_id_encoding'] ) ) {
@@ -196,13 +219,15 @@ class Authentry_Auth {
 
 		$session_token = $this->generate_session_token();
 		$expiry        = (int) authentry_get( 'challenge_expiry', 300 );
+		$uv            = $this->get_user_verification_setting();
 
 		// Signup challenges are tagged so they cannot be replayed on logged-in registration or auth flows.
 		set_transient(
 			'authentry_challenge_' . $session_token,
 			[
-				'challenge' => base64_encode( $challenge_bytes ),
-				'purpose'   => 'signup',
+				'challenge'   => base64_encode( $challenge_bytes ),
+				'purpose'     => 'signup',
+				'uv_required' => ( 'required' === $uv ),
 			],
 			$expiry
 		);
@@ -223,6 +248,18 @@ class Authentry_Auth {
 				'name'        => $login,
 				'displayName' => $display,
 			],
+			'pubKeyCredParams' => [
+				[ 'type' => 'public-key', 'alg' => -7 ],
+				[ 'type' => 'public-key', 'alg' => -257 ],
+			],
+			'authenticatorSelection' => [
+				'residentKey'        => 'preferred',
+				'requireResidentKey' => false,
+				'userVerification'   => $uv,
+			],
+			'attestation'        => 'none',
+			'excludeCredentials' => [],
+			'userVerification'   => $uv,
 		];
 
 		/**
@@ -275,6 +312,10 @@ class Authentry_Auth {
 				return $origin_error;
 			}
 
+			// Peek UV requirement before the challenge transient is consumed.
+			$challenge_peek = get_transient( 'authentry_challenge_' . $this->sanitize_session_token( $session_token ) );
+			$uv_required    = is_array( $challenge_peek ) && ! empty( $challenge_peek['uv_required'] );
+
 			// Verify challenge.
 			$received_challenge_b64 = $client_data['challenge'] ?? '';
 			$challenge_error = $this->verify_challenge( $session_token, $received_challenge_b64, $expected_purpose );
@@ -326,6 +367,14 @@ class Authentry_Auth {
 			// ----------------------------------------------------------------
 			if ( ! ( $parsed['flags'] & 0x01 ) ) {
 				return new \WP_Error( 'up_flag_not_set', __( 'User Presence flag is not set.', 'authentry' ) );
+			}
+
+			// Enforce User Verification (bit 0x04) when the challenge required it.
+			if ( $uv_required && ! ( $parsed['flags'] & 0x04 ) ) {
+				return new \WP_Error(
+					'uv_required',
+					__( 'This sign-in requires a PIN, fingerprint or face check on your device.', 'authentry' )
+				);
 			}
 
 			// ----------------------------------------------------------------
@@ -536,6 +585,7 @@ class Authentry_Auth {
 
 		$session_token = $this->generate_session_token();
 		$expiry        = (int) authentry_get( 'challenge_expiry', 300 );
+		$uv            = $this->get_user_verification_setting();
 
 		$binding      = bin2hex( random_bytes( 16 ) );
 		$binding_hash = hash( 'sha256', $binding );
@@ -550,6 +600,7 @@ class Authentry_Auth {
 				'identifier_entered' => $identifier_entered,
 				'binding_hash'       => $binding_hash,
 				'decoy'              => $is_decoy,
+				'uv_required'        => ( 'required' === $uv ),
 			],
 			$expiry
 		);
@@ -570,13 +621,14 @@ class Authentry_Auth {
 		}
 
 		$options = [
-			'challenge'        => $this->base64url_encode( $challenge_bytes ),
-			'allowCredentials' => $allow_credentials,
-			'session_token'    => $session_token,
-			'timeout'          => $expiry * 1000,
-			'rp_id'            => sanitize_text_field( $rp_id ),
-			'user_id'          => $user_id,
-			'usernameless'     => $is_usernameless,
+			'challenge'          => $this->base64url_encode( $challenge_bytes ),
+			'allowCredentials'   => $allow_credentials,
+			'session_token'      => $session_token,
+			'timeout'            => $expiry * 1000,
+			'rp_id'              => sanitize_text_field( $rp_id ),
+			'user_id'            => $user_id,
+			'usernameless'       => $is_usernameless,
+			'userVerification'   => $uv,
 		];
 
 		/**
@@ -644,6 +696,7 @@ class Authentry_Auth {
 			$username_was_entered = ! $challenge_usernameless && '' !== $identifier_entered;
 			$detailed_errors      = '1' === authentry_get( 'detailed_login_errors', '0' );
 			$is_decoy_challenge   = ! empty( $transient_data['decoy'] );
+			$uv_required          = ! empty( $transient_data['uv_required'] );
 
 			// Decoy challenges never authenticate; return the generic failure.
 			if ( $is_decoy_challenge ) {
@@ -802,6 +855,14 @@ class Authentry_Auth {
 			// ----------------------------------------------------------------
 			if ( ! ( $flags & 0x01 ) ) {
 				return new \WP_Error( 'up_flag_not_set', __( 'User Presence flag is not set.', 'authentry' ) );
+			}
+
+			// Enforce User Verification (bit 0x04) when the challenge required it.
+			if ( $uv_required && ! ( $flags & 0x04 ) ) {
+				return new \WP_Error(
+					'uv_required',
+					__( 'This sign-in requires a PIN, fingerprint or face check on your device.', 'authentry' )
+				);
 			}
 
 			// ----------------------------------------------------------------
@@ -2116,6 +2177,19 @@ class Authentry_Auth {
 		}
 
 		return '1' === get_user_meta( $user_id, 'authentry_password_login_verified', true );
+	}
+
+	/**
+	 * Effective WebAuthn userVerification setting (preferred|required).
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return string
+	 */
+	private function get_user_verification_setting(): string {
+		$uv = sanitize_key( (string) authentry_get( 'user_verification', 'preferred' ) );
+		return in_array( $uv, [ 'preferred', 'required' ], true ) ? $uv : 'preferred';
 	}
 
 	/**

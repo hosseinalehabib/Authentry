@@ -110,6 +110,54 @@
 		 * @param   {object} body   - Request body (will be JSON-encoded).
 		 * @returns {Promise<object>} Parsed JSON response.
 		 */
+		/**
+		 * Build WebAuthn create() options from a server challenge response.
+		 *
+		 * Falls back to legacy hardcoded values when keys are missing (cached JS / custom integrations).
+		 *
+		 * @since   1.2.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @param   {object} challengeData Server challenge payload.
+		 * @param   {ArrayBuffer} userIdBuffer Encoded user handle.
+		 * @returns {object} PublicKeyCredentialCreationOptions.
+		 */
+		_buildCreateOptions: function ( challengeData, userIdBuffer ) {
+			const excludeCredentials = ( challengeData.excludeCredentials || [] ).map( function ( cred ) {
+				return {
+					id:   Authentry.base64urlToBuffer( cred.id ),
+					type: cred.type || 'public-key',
+				};
+			} );
+
+			const authenticatorSelection = challengeData.authenticatorSelection || {
+				userVerification: 'preferred',
+				residentKey:      'preferred',
+				requireResidentKey: false,
+			};
+
+			return {
+				rp: {
+					id:   challengeData.rp_id,
+					name: challengeData.rp_name,
+				},
+				user: {
+					id:          userIdBuffer,
+					name:        challengeData.user.name,
+					displayName: challengeData.user.displayName,
+				},
+				challenge: Authentry.base64urlToBuffer( challengeData.challenge ),
+				pubKeyCredParams: challengeData.pubKeyCredParams || [
+					{ alg: -7, type: 'public-key' },
+					{ alg: -257, type: 'public-key' },
+				],
+				timeout: challengeData.timeout,
+				attestation: challengeData.attestation || 'none',
+				authenticatorSelection: authenticatorSelection,
+				excludeCredentials: excludeCredentials,
+			};
+		},
+
 		apiFetch: async function ( url, method, body ) {
 			const nonce = ( typeof authentryData !== 'undefined' ) ? authentryData.nonce : '';
 
@@ -158,30 +206,8 @@
 					btoa( String( challengeData.user.id ) ).replace( /\+/g, '-' ).replace( /\//g, '_' ).replace( /=+$/, '' )
 				);
 
-			// Build PublicKeyCredentialCreationOptions.
-			const createOptions = {
-				rp: {
-					id:   challengeData.rp_id,
-					name: challengeData.rp_name,
-				},
-				user: {
-					id:          userIdBuffer,
-					name:        challengeData.user.name,
-					displayName: challengeData.user.displayName,
-				},
-				challenge:         Authentry.base64urlToBuffer( challengeData.challenge ),
-				pubKeyCredParams:  [
-					{ alg: -7,   type: 'public-key' }, // ES256
-					{ alg: -257, type: 'public-key' }, // RS256
-				],
-				timeout:           challengeData.timeout,
-				attestation:       'none',
-				authenticatorSelection: {
-					userVerification: 'preferred',
-					residentKey:      'preferred',
-				},
-				excludeCredentials: [],
-			};
+			// Build PublicKeyCredentialCreationOptions from server (fallback for older cached JS/integrations).
+			const createOptions = Authentry._buildCreateOptions( challengeData, userIdBuffer );
 
 			// Step 2: Create credential via browser API.
 			let credential;
@@ -191,6 +217,10 @@
 				// Surface a clear message when the user dismisses the device prompt.
 				if ( Authentry._isUserCancellation( err ) ) {
 					throw new Error( Authentry._cancelledMessage() );
+				}
+				if ( err && ( err.name === 'InvalidStateError' || err.code === 11 ) ) {
+					const i18nLocal = ( typeof authentryData !== 'undefined' ) ? authentryData.i18n : {};
+					throw new Error( i18nLocal.alreadyHasPasskey || 'This device already has a passkey for your account.' );
 				}
 				throw new Error( err.message || 'Passkey creation cancelled or failed.' );
 			}
@@ -268,29 +298,7 @@
 					btoa( String( challengeData.user.id ) ).replace( /\+/g, '-' ).replace( /\//g, '_' ).replace( /=+$/, '' )
 				);
 
-			const createOptions = {
-				rp: {
-					id:   challengeData.rp_id,
-					name: challengeData.rp_name,
-				},
-				user: {
-					id:          userIdBuffer,
-					name:        challengeData.user.name,
-					displayName: challengeData.user.displayName,
-				},
-				challenge:         Authentry.base64urlToBuffer( challengeData.challenge ),
-				pubKeyCredParams:  [
-					{ alg: -7,   type: 'public-key' },
-					{ alg: -257, type: 'public-key' },
-				],
-				timeout:           challengeData.timeout,
-				attestation:       'none',
-				authenticatorSelection: {
-					userVerification: 'preferred',
-					residentKey:      'preferred',
-				},
-				excludeCredentials: [],
-			};
+			const createOptions = Authentry._buildCreateOptions( challengeData, userIdBuffer );
 
 			let credential;
 			try {
@@ -299,6 +307,9 @@
 				// Surface a clear message when the user dismisses the device prompt.
 				if ( Authentry._isUserCancellation( err ) ) {
 					throw new Error( Authentry._cancelledMessage() );
+				}
+				if ( err && ( err.name === 'InvalidStateError' || err.code === 11 ) ) {
+					throw new Error( i18n.alreadyHasPasskey || 'This device already has a passkey for your account.' );
 				}
 				throw new Error( err.message || 'Passkey creation cancelled or failed.' );
 			}
@@ -415,11 +426,11 @@
 				};
 			} );
 
-			// Build PublicKeyCredentialRequestOptions.
+			// Build PublicKeyCredentialRequestOptions from server with safe fallbacks.
 			const requestOptions = {
 				challenge:        Authentry.base64urlToBuffer( challengeData.challenge ),
 				timeout:          challengeData.timeout,
-				userVerification: 'preferred',
+				userVerification: challengeData.userVerification || 'preferred',
 				rpId:             challengeData.rp_id,
 			};
 			if ( allowCredentials.length ) {
