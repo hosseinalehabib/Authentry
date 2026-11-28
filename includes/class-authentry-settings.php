@@ -527,6 +527,11 @@ class Authentry_Settings {
 			return true;
 		}
 
+		// A parent domain needs at least one dot ("com" or "test" alone is a public suffix browsers reject).
+		if ( false === strpos( $rp_id, '.' ) ) {
+			return false;
+		}
+
 		// Suffix match: host ends with ".rp_id".
 		$suffix = '.' . $rp_id;
 		$len    = strlen( $suffix );

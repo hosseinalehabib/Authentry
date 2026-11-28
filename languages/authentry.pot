@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Authentry\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-28 10:51+0000\n"
+"POT-Creation-Date: 2026-11-28 13:01+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -45,22 +45,19 @@ msgstr ""
 msgid "Are you sure you want to delete this passkey?"
 msgstr ""
 
-msgid "authData missing credentialPublicKey."
+msgid "authData too short."
 msgstr ""
 
-msgid "authData too short for credentialIdLength."
+msgid "authData too short for AAGUID."
+msgstr ""
+
+msgid "authData too short for credentialId."
 msgstr ""
 
 msgid "Authenticating…"
 msgstr ""
 
 msgid "Authentication failed. Please try again."
-msgstr ""
-
-msgid "Authentication rejected: possible cloned authenticator detected."
-msgstr ""
-
-msgid "authenticatorData too short."
 msgstr ""
 
 msgid "Authentry"
@@ -90,9 +87,6 @@ msgstr ""
 msgid "Challenge expiry (seconds)"
 msgstr ""
 
-msgid "Challenge is not valid base64url."
-msgstr ""
-
 msgid "Challenge mismatch."
 msgstr ""
 
@@ -111,9 +105,6 @@ msgstr ""
 msgid "Controls where the passkey block appears on the default WordPress login screen and the WooCommerce “My account” login form (before fields, after the form, or replacing the password row with a link to show the password again)."
 msgstr ""
 
-msgid "COSE key did not decode to a map."
-msgstr ""
-
 msgid "Could not generate a secure challenge."
 msgstr ""
 
@@ -126,10 +117,10 @@ msgstr ""
 msgid "Detailed login error messages"
 msgstr ""
 
-msgid "Device name"
+msgid "Device Name"
 msgstr ""
 
-msgid "Device Name"
+msgid "Device name"
 msgstr ""
 
 msgid "Device name is required."
@@ -139,15 +130,6 @@ msgid "Enable"
 msgstr ""
 
 msgid "Enjoying Authentry? ⭐"
-msgstr ""
-
-msgid "Failed to delete passkey."
-msgstr ""
-
-msgid "Failed to delete passkeys."
-msgstr ""
-
-msgid "Failed to rename passkey."
 msgstr ""
 
 msgid "Failed to save passkey."
@@ -195,6 +177,9 @@ msgstr ""
 msgid "Invalid attestation object structure."
 msgstr ""
 
+msgid "Invalid authenticatorData encoding."
+msgstr ""
+
 msgid "Invalid clientDataJSON encoding."
 msgstr ""
 
@@ -204,7 +189,7 @@ msgstr ""
 msgid "Invalid credential type."
 msgstr ""
 
-msgid "Invalid signature encoding."
+msgid "Invalid public key data."
 msgstr ""
 
 msgid "Invalid user."
@@ -246,13 +231,10 @@ msgstr ""
 msgid "Never"
 msgstr ""
 
-msgid "No attested credential data in authData."
+msgid "No account matches \"%s\" for passkey sign-in. Check the username or email and try again."
 msgstr ""
 
-msgid "No passkey is registered for \"%1$s\". If your passkey belongs to another sign-in name, %2$s. Otherwise sign in with your password and add a passkey from your account."
-msgstr ""
-
-msgid "No passkey login is available for the username or email shown in the form. If you already registered a passkey, %s."
+msgid "No passkey is registered for \"%s\". Sign in with your password or use the username or email for the account that has your passkey."
 msgstr ""
 
 msgid "No passkeys registered yet."
@@ -270,6 +252,9 @@ msgstr ""
 msgid "or"
 msgstr ""
 
+msgid "Origin mismatch."
+msgstr ""
+
 msgid "Outputs the same button as the shortcode. Omitted keys fall back to your Appearance and General settings."
 msgstr ""
 
@@ -283,6 +268,9 @@ msgid "Passkey account selection is unavailable. Enter username or email to cont
 msgstr ""
 
 msgid "Passkey credential (internal)"
+msgstr ""
+
+msgid "Passkey name cannot be empty."
 msgstr ""
 
 msgid "Passkey not found."
@@ -462,22 +450,34 @@ msgstr ""
 msgid "Sign-in is not allowed for this account."
 msgstr ""
 
+msgid "Signature verification failed."
+msgstr ""
+
 msgid "Signed-in user"
 msgstr ""
 
 msgid "Sign in with Passkey"
 msgstr ""
 
+msgid "Stored challenge is empty."
+msgstr ""
+
+msgid "Stored public key is malformed."
+msgstr ""
+
 msgid "The plugin registers its stylesheet and script on this hook. The register shortcode may fire it when output is built after the normal enqueue point; you can call it from custom code for the same effect."
 msgstr ""
 
-msgid "This passkey does not belong to \"%1$s\". %2$s."
+msgid "this account"
+msgstr ""
+
+msgid "This passkey does not match \"%s\". Use the username or email for the account that owns this passkey."
 msgstr ""
 
 msgid "This passkey is already registered."
 msgstr ""
 
-msgid "This passkey is not registered for \"%1$s\". %2$s."
+msgid "This passkey is not registered for \"%s\". Check the username or email and try again."
 msgstr ""
 
 msgid "This sign-in requires a PIN, fingerprint or face check on your device."
@@ -489,7 +489,7 @@ msgstr ""
 msgid "Trusted proxies"
 msgstr ""
 
-msgid "Unsupported signing algorithm."
+msgid "Unable to sign in with a passkey for those credentials. Try another sign-in method or contact the site administrator."
 msgstr ""
 
 msgid "Upper limit of credentials each user can store; helps prevent clutter and reduces impact if an account is misused."
@@ -501,7 +501,7 @@ msgstr ""
 msgid "Username or email is required."
 msgstr ""
 
-msgid "User Presence flag is not set."
+msgid "User not found."
 msgstr ""
 
 msgid "User verification"
@@ -511,9 +511,6 @@ msgid "Visual style: solid default button, outlined, or minimal “ghost” appe
 msgstr ""
 
 msgid "WebAuthn Relying Party ID: normally your registrable domain (e.g. example.com). Change only if you understand passkey scoping and HTTPS requirements."
-msgstr ""
-
-msgid "We couldn't sign you in with a passkey. Try again, use a different passkey, or sign in with your password."
 msgstr ""
 
 msgid "X-Forwarded-For (trusted proxies)"

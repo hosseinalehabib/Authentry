@@ -727,15 +727,6 @@ class Authentry_API {
 	}
 
 	/**
-	 * Convert a WP_Error to a WP_REST_Response with an appropriate HTTP status code.
-	 *
-	 * @since  1.0.0
-	 * @author Hossein <hi@hossein.uk>
-	 *
-	 * @param  \WP_Error $error The WP_Error instance.
-	 * @return \WP_Error        WP_Error with status data attached.
-	 */
-	/**
 	 * Resolve the user ID for credential management, enforcing capability checks.
 	 *
 	 * @since  1.2.0

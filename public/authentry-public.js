@@ -100,17 +100,6 @@
 		},
 
 		/**
-		 * Perform a JSON fetch request.
-		 *
-		 * @since   1.0.0
-		 * @author  Hossein <hi@hossein.uk>
-		 *
-		 * @param   {string} url    - Endpoint URL.
-		 * @param   {string} method - HTTP method.
-		 * @param   {object} body   - Request body (will be JSON-encoded).
-		 * @returns {Promise<object>} Parsed JSON response.
-		 */
-		/**
 		 * Build WebAuthn create() options from a server challenge response.
 		 *
 		 * Falls back to legacy hardcoded values when keys are missing (cached JS / custom integrations).
@@ -158,6 +147,35 @@
 			};
 		},
 
+		/**
+		 * Append a query parameter to a REST URL (works with pretty and plain permalinks).
+		 *
+		 * Plain permalinks produce `?rest_route=/authentry/v1/...`, so a second `?` would break the route.
+		 *
+		 * @since   1.2.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @param   {string} url   - Base URL.
+		 * @param   {string} key   - Query parameter name.
+		 * @param   {string} value - Query parameter value.
+		 * @returns {string} URL with the parameter appended.
+		 */
+		_withQueryArg: function ( url, key, value ) {
+			const sep = url.indexOf( '?' ) === -1 ? '?' : '&';
+			return url + sep + encodeURIComponent( key ) + '=' + encodeURIComponent( String( value ) );
+		},
+
+		/**
+		 * Perform a JSON fetch request.
+		 *
+		 * @since   1.0.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @param   {string} url    - Endpoint URL.
+		 * @param   {string} method - HTTP method.
+		 * @param   {object} body   - Request body (will be JSON-encoded).
+		 * @returns {Promise<object>} Parsed JSON response.
+		 */
 		apiFetch: async function ( url, method, body ) {
 			const nonce = ( typeof authentryData !== 'undefined' ) ? authentryData.nonce : '';
 
@@ -1427,7 +1445,7 @@
 			const nonce  = ( typeof authentryData !== 'undefined' ) ? authentryData.nonce : '';
 			let url = apiUrl + '/credential/' + encodeURIComponent( credentialId );
 			if ( userId ) {
-				url += '?user_id=' + encodeURIComponent( String( userId ) );
+				url = Authentry._withQueryArg( url, 'user_id', userId );
 			}
 
 			const response = await fetch( url, {
@@ -1480,7 +1498,7 @@
 		deleteAllCredentials: async function ( userId ) {
 			const apiUrl = ( typeof authentryData !== 'undefined' ) ? authentryData.apiUrl : '/wp-json/authentry/v1';
 			const nonce  = ( typeof authentryData !== 'undefined' ) ? authentryData.nonce : '';
-			const url    = apiUrl + '/credentials?user_id=' + encodeURIComponent( String( userId ) );
+			const url    = Authentry._withQueryArg( apiUrl + '/credentials', 'user_id', userId );
 
 			const response = await fetch( url, {
 				method:      'DELETE',

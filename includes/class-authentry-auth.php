@@ -228,6 +228,8 @@ class Authentry_Auth {
 				'challenge'   => base64_encode( $challenge_bytes ),
 				'purpose'     => 'signup',
 				'uv_required' => ( 'required' === $uv ),
+				// Persisted to user meta after the account exists so login can match userHandle.
+				'user_handle' => $this->base64url_encode( $user_handle_bytes ),
 			],
 			$expiry
 		);
@@ -315,6 +317,9 @@ class Authentry_Auth {
 			// Peek UV requirement before the challenge transient is consumed.
 			$challenge_peek = get_transient( 'authentry_challenge_' . $this->sanitize_session_token( $session_token ) );
 			$uv_required    = is_array( $challenge_peek ) && ! empty( $challenge_peek['uv_required'] );
+			$signup_handle  = ( 'signup' === $expected_purpose && is_array( $challenge_peek ) && isset( $challenge_peek['user_handle'] ) )
+				? (string) $challenge_peek['user_handle']
+				: '';
 
 			// Verify challenge.
 			$received_challenge_b64 = $client_data['challenge'] ?? '';
@@ -434,6 +439,14 @@ class Authentry_Auth {
 			}
 
 			$credential_db_id = (int) $wpdb->insert_id;
+
+			// Signup passkeys use a random handle chosen before the account existed: store it.
+			if ( '' !== $signup_handle ) {
+				$existing_handle = get_user_meta( $user_id, 'authentry_webauthn_user_handle', true );
+				if ( ! is_string( $existing_handle ) || '' === $existing_handle ) {
+					update_user_meta( $user_id, 'authentry_webauthn_user_handle', $signup_handle );
+				}
+			}
 
 			// Keep developer-facing user meta in sync after a successful enrollment.
 			self::sync_user_has_passkey_meta( $user_id );
@@ -884,17 +897,6 @@ class Authentry_Auth {
 				return new \WP_Error( 'invalid_user', __( 'User not found.', 'authentry' ) );
 			}
 
-			// WebAuthn §7.2 step 6: userHandle must match the credential owner when present.
-			$user_handle_b64 = $credential['response']['userHandle'] ?? '';
-			if ( is_string( $user_handle_b64 ) && '' !== $user_handle_b64 ) {
-				if ( ! $this->assertion_user_handle_matches( $user_id, $user_handle_b64 ) ) {
-					if ( ! $detailed_errors ) {
-						return $this->generic_passkey_login_failed_error();
-					}
-					return new \WP_Error( 'passkey_login_failed', __( 'We couldn\'t sign you in with a passkey. Try again, use a different passkey, or sign in with your password.', 'authentry' ) );
-				}
-			}
-
 			// ----------------------------------------------------------------
 			// 4. Decode authData.
 			// ----------------------------------------------------------------
@@ -983,6 +985,18 @@ class Authentry_Auth {
 				$sig_error = new \WP_Error( 'signature_invalid', __( 'Signature verification failed.', 'authentry' ) );
 				$this->fire_login_failed_for_user_id( $user_id, $sig_error );
 				return $sig_error;
+			}
+
+			// ----------------------------------------------------------------
+			// 10b. WebAuthn §7.2 step 6: userHandle must match the credential owner.
+			// Runs after the signature check so the "learn missing handle" path
+			// below only ever trusts a cryptographically verified assertion.
+			// ----------------------------------------------------------------
+			$user_handle_b64 = $credential['response']['userHandle'] ?? '';
+			if ( is_string( $user_handle_b64 ) && '' !== $user_handle_b64 ) {
+				if ( ! $this->assertion_user_handle_matches( $user_id, $user_handle_b64 ) ) {
+					return $this->generic_passkey_login_failed_error();
+				}
 			}
 
 			// ----------------------------------------------------------------
@@ -1899,6 +1913,11 @@ class Authentry_Auth {
 	 *
 	 * Accepts the opaque meta handle or the legacy base64url of the numeric user ID string.
 	 *
+	 * Passkeys created through the signup form before 1.2.0 used a random handle that
+	 * was never stored. When the owner has no stored handle yet, the first verified
+	 * assertion's handle is saved (trust on first use). Callers must only invoke this
+	 * after the assertion signature has been verified against the stored public key.
+	 *
 	 * @since  1.2.0
 	 * @author Hossein <hi@hossein.uk>
 	 *
@@ -1907,14 +1926,26 @@ class Authentry_Auth {
 	 * @return bool
 	 */
 	private function assertion_user_handle_matches( int $user_id, string $received_b64 ): bool {
-		$opaque = get_user_meta( $user_id, 'authentry_webauthn_user_handle', true );
-		if ( is_string( $opaque ) && '' !== $opaque && hash_equals( $opaque, $received_b64 ) ) {
+		// Legacy credentials: handle bytes are the ASCII user ID string.
+		$legacy = $this->base64url_encode( (string) $user_id );
+		if ( hash_equals( $legacy, $received_b64 ) ) {
 			return true;
 		}
 
-		// Legacy credentials: handle bytes are the ASCII user ID string.
-		$legacy = $this->base64url_encode( (string) $user_id );
-		return hash_equals( $legacy, $received_b64 );
+		$opaque = get_user_meta( $user_id, 'authentry_webauthn_user_handle', true );
+		if ( is_string( $opaque ) && '' !== $opaque ) {
+			return hash_equals( $opaque, $received_b64 );
+		}
+
+		// No stored handle yet: learn it from this verified assertion (pre-1.2.0 signup passkeys).
+		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{16,128}$/', $received_b64 ) ) {
+			return false;
+		}
+
+		update_user_meta( $user_id, 'authentry_webauthn_user_handle', $received_b64 );
+		authentry_log( 'Stored missing WebAuthn user handle from verified assertion', [ 'user_id' => $user_id ] );
+
+		return true;
 	}
 
 	/**
