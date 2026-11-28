@@ -46,13 +46,17 @@ class Authentry_Profile_Markup {
 			return;
 		}
 
-		$credentials = $this->auth->get_user_credentials( $user->ID );
-		$max         = (int) authentry_get( 'max_passkeys', 5 );
-		$count       = count( $credentials );
-		$can_add     = $this->auth->user_can_register_passkey( $user->ID ) && $count < $max;
-		$is_wc       = 'woocommerce' === $context;
-		$is_frontend = 'frontend' === $context;
-		$is_admin    = 'admin' === $context;
+		$credentials     = $this->auth->get_user_credentials( $user->ID );
+		$max             = (int) authentry_get( 'max_passkeys', 5 );
+		$count           = count( $credentials );
+		$is_other_user   = (int) $user->ID !== (int) get_current_user_id();
+		// Passkeys can only be enrolled on the user's own device/session.
+		$can_add         = ! $is_other_user && $this->auth->user_can_register_passkey( $user->ID ) && $count < $max;
+		$can_remove_all  = $is_other_user && $count > 0 && current_user_can( 'edit_user', $user->ID )
+			&& (bool) apply_filters( 'authentry_can_manage_user_passkeys', current_user_can( 'edit_users' ), (int) $user->ID );
+		$is_wc           = 'woocommerce' === $context;
+		$is_frontend     = 'frontend' === $context;
+		$is_admin        = 'admin' === $context;
 
 		$wrapper_class = $is_wc ? 'authentry-wc-account-passkeys' : 'authentry-profile-section';
 		?>
@@ -214,7 +218,18 @@ class Authentry_Profile_Markup {
 				</p>
 			<?php endif; ?>
 
-			<?php if ( $can_add ) : ?>
+			<?php if ( $is_other_user ) : ?>
+				<p class="description authentry-other-user-note">
+					<?php esc_html_e( 'Passkeys can only be added by the user on their own device.', 'authentry' ); ?>
+				</p>
+				<?php if ( $can_remove_all ) : ?>
+					<p class="authentry-add-new">
+						<button type="button" class="button button-secondary" id="authentry-remove-all-passkeys" data-user-id="<?php echo esc_attr( (string) $user->ID ); ?>">
+							<?php esc_html_e( 'Remove all passkeys', 'authentry' ); ?>
+						</button>
+					</p>
+				<?php endif; ?>
+			<?php elseif ( $can_add ) : ?>
 				<p class="<?php echo esc_attr( $is_wc ? 'authentry-wc-account-passkeys__actions' : 'authentry-add-new' ); ?>">
 					<?php if ( $is_wc ) : ?>
 						<?php

@@ -1283,6 +1283,38 @@ class Authentry_Auth {
 	}
 
 	/**
+	 * Delete every passkey credential for a user.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  int $user_id WordPress user ID whose passkeys should be removed.
+	 * @return int|\WP_Error Number of rows deleted, or WP_Error on failure.
+	 */
+	public function delete_all_credentials_for_user( int $user_id ) {
+		if ( $user_id <= 0 ) {
+			return new \WP_Error( 'invalid_user', __( 'Invalid user.', 'authentry' ) );
+		}
+
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$deleted = $wpdb->delete(
+			$wpdb->prefix . 'authentry_credentials',
+			[ 'user_id' => $user_id ],
+			[ '%d' ]
+		);
+
+		if ( false === $deleted ) {
+			return new \WP_Error( 'db_error', __( 'Failed to delete passkeys.', 'authentry' ) );
+		}
+
+		self::sync_user_has_passkey_meta( $user_id );
+
+		return (int) $deleted;
+	}
+
+	/**
 	 * Whether a WordPress user has at least one stored passkey credential.
 	 *
 	 * @since  1.1.0

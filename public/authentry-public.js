@@ -1270,6 +1270,9 @@
 			const i18n    = ( typeof authentryData !== 'undefined' ) ? authentryData.i18n : {};
 			const msgEl   = document.getElementById( 'authentry-profile-message' );
 			const apiUrl  = ( typeof authentryData !== 'undefined' ) ? authentryData.apiUrl : '/wp-json/authentry/v1';
+			const currentUserId = ( typeof authentryData !== 'undefined' ) ? parseInt( authentryData.currentUserId || 0, 10 ) : 0;
+			const profileUserId = parseInt( section.getAttribute( 'data-user-id' ) || '0', 10 );
+			const manageUserId  = ( profileUserId > 0 && profileUserId !== currentUserId ) ? profileUserId : 0;
 
 			// Check WebAuthn support.
 			Authentry.isSupported().then( function ( supported ) {
@@ -1285,6 +1288,28 @@
 					}
 				}
 			} );
+
+			// Admin: remove all passkeys for another user.
+			const removeAllBtn = document.getElementById( 'authentry-remove-all-passkeys' );
+			if ( removeAllBtn ) {
+				removeAllBtn.addEventListener( 'click', function () {
+					if ( ! window.confirm( i18n.confirmRemoveAll || 'Remove all passkeys for this user? This cannot be undone.' ) ) {
+						return;
+					}
+					removeAllBtn.disabled = true;
+					Authentry.deleteAllCredentials( manageUserId || profileUserId ).then( function () {
+						const table = document.getElementById( 'authentry-credentials-table' );
+						if ( table && table.parentNode ) {
+							table.parentNode.removeChild( table );
+						}
+						if ( msgEl ) Authentry.showMessage( msgEl, 'success', i18n.removeAllSuccess || 'All passkeys removed.' );
+						removeAllBtn.classList.add( 'authentry-is-hidden' );
+					} ).catch( function ( err ) {
+						removeAllBtn.disabled = false;
+						if ( msgEl ) Authentry.showMessage( msgEl, 'error', err.message );
+					} );
+				} );
+			}
 
 			// Attach rename handlers.
 			section.querySelectorAll( '.authentry-rename-btn' ).forEach( function ( btn ) {
@@ -1306,7 +1331,7 @@
 						btn.textContent = i18n.loading || 'Saving…';
 						btn.disabled    = true;
 
-						Authentry.renameCredential( id, newName ).then( function ( result ) {
+						Authentry.renameCredential( id, newName, manageUserId ).then( function ( result ) {
 							display.textContent = result.device_name;
 							input.value         = result.device_name;
 							display.classList.remove( 'authentry-is-hidden' );
@@ -1344,7 +1369,7 @@
 
 					btn.disabled = true;
 
-					Authentry.deleteCredential( id ).then( function () {
+					Authentry.deleteCredential( id, manageUserId ).then( function () {
 						const row = document.getElementById( 'authentry-row-' + id );
 						if ( row ) {
 							row.style.transition = 'opacity 0.3s';
@@ -1397,11 +1422,15 @@
 		 * @param   {string|number} credentialId - The DB row ID of the credential.
 		 * @returns {Promise<object>} Server response.
 		 */
-		deleteCredential: async function ( credentialId ) {
+		deleteCredential: async function ( credentialId, userId ) {
 			const apiUrl = ( typeof authentryData !== 'undefined' ) ? authentryData.apiUrl : '/wp-json/authentry/v1';
 			const nonce  = ( typeof authentryData !== 'undefined' ) ? authentryData.nonce : '';
+			let url = apiUrl + '/credential/' + encodeURIComponent( credentialId );
+			if ( userId ) {
+				url += '?user_id=' + encodeURIComponent( String( userId ) );
+			}
 
-			const response = await fetch( apiUrl + '/credential/' + encodeURIComponent( credentialId ), {
+			const response = await fetch( url, {
 				method:      'DELETE',
 				headers:     { 'X-WP-Nonce': nonce, 'Content-Type': 'application/json' },
 				credentials: 'same-origin',
@@ -1422,16 +1451,48 @@
 		 *
 		 * @param   {string|number} credentialId - The DB row ID of the credential.
 		 * @param   {string}        newName       - The new device name.
+		 * @param   {number}        [userId]      - Optional other user ID when an admin manages a profile.
 		 * @returns {Promise<object>} Server response with updated device_name.
 		 */
-		renameCredential: async function ( credentialId, newName ) {
+		renameCredential: async function ( credentialId, newName, userId ) {
 			const apiUrl = ( typeof authentryData !== 'undefined' ) ? authentryData.apiUrl : '/wp-json/authentry/v1';
+			const body   = { device_name: newName };
+			if ( userId ) {
+				body.user_id = userId;
+			}
 
 			return await Authentry.apiFetch(
 				apiUrl + '/credential/' + encodeURIComponent( credentialId ) + '/rename',
 				'POST',
-				{ device_name: newName }
+				body
 			);
+		},
+
+		/**
+		 * Delete all passkeys for a user (admin managing another profile).
+		 *
+		 * @since   1.2.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @param   {number} userId Target user ID.
+		 * @returns {Promise<object>}
+		 */
+		deleteAllCredentials: async function ( userId ) {
+			const apiUrl = ( typeof authentryData !== 'undefined' ) ? authentryData.apiUrl : '/wp-json/authentry/v1';
+			const nonce  = ( typeof authentryData !== 'undefined' ) ? authentryData.nonce : '';
+			const url    = apiUrl + '/credentials?user_id=' + encodeURIComponent( String( userId ) );
+
+			const response = await fetch( url, {
+				method:      'DELETE',
+				headers:     { 'X-WP-Nonce': nonce, 'Content-Type': 'application/json' },
+				credentials: 'same-origin',
+			} );
+
+			const data = await response.json();
+			if ( ! response.ok ) {
+				throw new Error( data.message || 'Delete failed.' );
+			}
+			return data;
 		},
 	};
 

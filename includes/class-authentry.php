@@ -359,6 +359,7 @@ class Authentry {
 		$localized = [
 			'apiUrl'       => esc_url( rest_url( 'authentry/v1' ) ),
 			'nonce'        => wp_create_nonce( 'wp_rest' ),
+			'currentUserId'=> (int) get_current_user_id(),
 			'redirectUrl'  => esc_url( authentry_safe_redirect_url( (string) authentry_get( 'redirect_url', home_url( '/' ) ) ) ),
 			'enableUsernamelessLogin' => '1' === authentry_get( 'enable_usernameless_login', '1' ),
 			'buttonText'   => authentry_get_button_text(),
@@ -398,6 +399,8 @@ class Authentry {
 				'usePasskeyInstead'  => esc_html__( 'Use passkey instead', 'authentry' ),
 				'clearUsernameHint'  => esc_html__( 'If you already registered a passkey, clear the username field and sign in with your passkey only.', 'authentry' ),
 				'alreadyHasPasskey'  => esc_html__( 'This device already has a passkey for your account.', 'authentry' ),
+				'confirmRemoveAll'   => esc_html__( 'Remove all passkeys for this user? This cannot be undone.', 'authentry' ),
+				'removeAllSuccess'   => esc_html__( 'All passkeys removed.', 'authentry' ),
 			],
 		];
 

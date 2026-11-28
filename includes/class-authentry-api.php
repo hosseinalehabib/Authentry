@@ -192,6 +192,11 @@ class Authentry_API {
 						'sanitize_callback' => 'absint',
 						'minimum'           => 1,
 					],
+					'user_id' => [
+						'required'          => false,
+						'type'              => 'integer',
+						'sanitize_callback' => 'absint',
+					],
 				],
 			]
 		);
@@ -216,18 +221,45 @@ class Authentry_API {
 						'type'              => 'string',
 						'sanitize_callback' => 'sanitize_text_field',
 					],
+					'user_id'     => [
+						'required'          => false,
+						'type'              => 'integer',
+						'sanitize_callback' => 'absint',
+					],
 				],
 			]
 		);
 
-		// List credentials.
+		// List credentials (optional user_id for admins managing another profile).
 		register_rest_route(
 			self::NAMESPACE,
 			'/credentials',
 			[
-				'methods'             => \WP_REST_Server::READABLE,
-				'callback'            => [ $this, 'handle_list_credentials' ],
-				'permission_callback' => [ $this, 'require_logged_in' ],
+				[
+					'methods'             => \WP_REST_Server::READABLE,
+					'callback'            => [ $this, 'handle_list_credentials' ],
+					'permission_callback' => [ $this, 'require_logged_in' ],
+					'args'                => [
+						'user_id' => [
+							'required'          => false,
+							'type'              => 'integer',
+							'sanitize_callback' => 'absint',
+						],
+					],
+				],
+				[
+					'methods'             => \WP_REST_Server::DELETABLE,
+					'callback'            => [ $this, 'handle_delete_all_credentials' ],
+					'permission_callback' => [ $this, 'require_logged_in' ],
+					'args'                => [
+						'user_id' => [
+							'required'          => true,
+							'type'              => 'integer',
+							'sanitize_callback' => 'absint',
+							'minimum'           => 1,
+						],
+					],
+				],
 			]
 		);
 	}
@@ -519,7 +551,10 @@ class Authentry_API {
 		}
 
 		$credential_id = absint( $request->get_param( 'id' ) );
-		$user_id       = get_current_user_id();
+		$user_id       = $this->resolve_manage_user_id( $request );
+		if ( is_wp_error( $user_id ) ) {
+			return $user_id;
+		}
 
 		$result = $this->auth->delete_credential( $credential_id, $user_id );
 
@@ -552,8 +587,11 @@ class Authentry_API {
 		}
 
 		$credential_id = absint( $request->get_param( 'id' ) );
-		$user_id       = get_current_user_id();
-		$device_name   = sanitize_text_field( $request->get_param( 'device_name' ) );
+		$user_id       = $this->resolve_manage_user_id( $request );
+		if ( is_wp_error( $user_id ) ) {
+			return $user_id;
+		}
+		$device_name = sanitize_text_field( $request->get_param( 'device_name' ) );
 
 		if ( empty( $device_name ) ) {
 			return new \WP_Error(
@@ -593,7 +631,11 @@ class Authentry_API {
 			return $rate;
 		}
 
-		$user_id     = get_current_user_id();
+		$user_id = $this->resolve_manage_user_id( $request );
+		if ( is_wp_error( $user_id ) ) {
+			return $user_id;
+		}
+
 		$credentials = $this->auth->get_user_credentials( $user_id );
 		$max         = (int) authentry_get( 'max_passkeys', 5 );
 
@@ -693,6 +735,104 @@ class Authentry_API {
 	 * @param  \WP_Error $error The WP_Error instance.
 	 * @return \WP_Error        WP_Error with status data attached.
 	 */
+	/**
+	 * Resolve the user ID for credential management, enforcing capability checks.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_REST_Request $request REST request (may include user_id).
+	 * @return int|\WP_Error             Target user ID or error.
+	 */
+	private function resolve_manage_user_id( \WP_REST_Request $request ) {
+		$current = get_current_user_id();
+		$param   = absint( $request->get_param( 'user_id' ) );
+
+		if ( $param <= 0 || $param === $current ) {
+			return $current;
+		}
+
+		if ( ! current_user_can( 'edit_user', $param ) ) {
+			return new \WP_Error(
+				'forbidden',
+				__( 'You are not allowed to manage this user\'s passkeys.', 'authentry' ),
+				[ 'status' => 403 ]
+			);
+		}
+
+		/**
+		 * Filter whether the current user may manage another user's passkeys.
+		 *
+		 * @since 1.2.0
+		 *
+		 * @param bool $allowed Default: current_user_can( 'edit_users' ).
+		 * @param int  $user_id Target user ID.
+		 */
+		$allowed = (bool) apply_filters(
+			'authentry_can_manage_user_passkeys',
+			current_user_can( 'edit_users' ),
+			$param
+		);
+
+		if ( ! $allowed ) {
+			return new \WP_Error(
+				'forbidden',
+				__( 'You are not allowed to manage this user\'s passkeys.', 'authentry' ),
+				[ 'status' => 403 ]
+			);
+		}
+
+		return $param;
+	}
+
+	/**
+	 * Handle DELETE /credentials?user_id= (remove all passkeys for a user).
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_REST_Request $request The REST request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public function handle_delete_all_credentials( \WP_REST_Request $request ) {
+		$rate = $this->enforce_bucket( 'manage', 3 );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
+		}
+
+		$nonce_check = $this->verify_nonce_required( $request );
+		if ( is_wp_error( $nonce_check ) ) {
+			return $nonce_check;
+		}
+
+		$user_id = $this->resolve_manage_user_id( $request );
+		if ( is_wp_error( $user_id ) ) {
+			return $user_id;
+		}
+
+		// Only allow bulk delete when managing another user (or explicitly self via param).
+		if ( $user_id === get_current_user_id() && absint( $request->get_param( 'user_id' ) ) <= 0 ) {
+			return new \WP_Error(
+				'missing_user_id',
+				__( 'user_id is required to remove all passkeys.', 'authentry' ),
+				[ 'status' => 400 ]
+			);
+		}
+
+		$result = $this->auth->delete_all_credentials_for_user( $user_id );
+		if ( is_wp_error( $result ) ) {
+			return $this->wp_error_to_rest_error( $result );
+		}
+
+		return new \WP_REST_Response(
+			[
+				'success' => true,
+				'deleted' => (int) $result,
+			],
+			200
+		);
+	}
+
 	/**
 	 * Enforce a rate-limit bucket and return a WP_Error when exceeded.
 	 *
