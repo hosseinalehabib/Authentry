@@ -2209,6 +2209,41 @@ add_filter( 'authentry_passkey_reminder_profile_url', function( $url, $user_id, 
     return $url;
 }, 10, 3 );
 
+// Extra login policy after a valid passkey assertion (return WP_Error to block).
+add_filter( 'authentry_authenticate_user', function( $user ) {
+    return $user;
+}, 10, 1 );
+
+// Whether passkey login satisfies compatible 2FA plugins.
+add_filter( 'authentry_passkey_satisfies_2fa', function( $satisfies ) {
+    return $satisfies;
+}, 10, 1 );
+
+// Override resolved client IP used for rate limiting.
+add_filter( 'authentry_client_ip', function( $ip ) {
+    return $ip;
+}, 10, 1 );
+
+// Adjust rate-limit max / window: return [ 'max' => int, 'window' => int ].
+add_filter( 'authentry_rate_limit', function( $limits, $bucket ) {
+    return $limits;
+}, 10, 2 );
+
+// Exact-match allowed WebAuthn origins (scheme://host[:port]).
+add_filter( 'authentry_allowed_origins', function( $origins ) {
+    return $origins;
+}, 10, 1 );
+
+// Whether the current user may manage another user's passkeys.
+add_filter( 'authentry_can_manage_user_passkeys', function( $can, $target_user_id, $actor_id ) {
+    return $can;
+}, 10, 3 );
+
+// Gate debug logging from authentry_log().
+add_filter( 'authentry_debug_log', function( $enabled ) {
+    return $enabled;
+}, 10, 1 );
+
 // Render the reminder inside a custom member panel or template.
 do_action( 'authentry_render_passkey_reminder', [
     'context' => 'member-dashboard',
@@ -2246,6 +2281,28 @@ AUTHENTRY_INTEGRATION_AFTER_LOGIN;
 do_action( 'authentry_enqueue_public_assets' );
 AUTHENTRY_INTEGRATION_ENQUEUE;
 
+		// Lifecycle hooks for logging, emails, and custom integrations (1.2.0+).
+		$integration_lifecycle_snippet = <<<'AUTHENTRY_INTEGRATION_LIFECYCLE'
+add_action( 'authentry_passkey_registered', function( $credential_db_id, $user_id, $info ) {
+    // $info: device_name, aaguid, context (profile|signup).
+}, 10, 3 );
+
+add_action( 'authentry_passkey_renamed', function( $credential_db_id, $user_id, $new_name, $actor_id ) {
+}, 10, 4 );
+
+add_action( 'authentry_passkey_deleted', function( $credential_db_id, $user_id, $actor_id ) {
+}, 10, 3 );
+
+add_action( 'authentry_login_success', function( $user, $credential_db_id ) {
+}, 10, 2 );
+
+add_action( 'authentry_login_failed', function( $reason_code, $user_id, $context ) {
+}, 10, 3 );
+
+add_action( 'authentry_rate_limited', function( $bucket, $ip ) {
+}, 10, 2 );
+AUTHENTRY_INTEGRATION_LIFECYCLE;
+
 		?>
 		<div class="authentry-settings-card authentry-integration-tab">
 			<div class="authentry-info-card">
@@ -2273,6 +2330,10 @@ AUTHENTRY_INTEGRATION_ENQUEUE;
 				<h3 class="authentry-integration-subheading"><?php esc_html_e( 'Enqueue public passkey assets', 'authentry' ); ?></h3>
 				<p><?php esc_html_e( 'The plugin registers its stylesheet and script on this hook. The register shortcode may fire it when output is built after the normal enqueue point; you can call it from custom code for the same effect.', 'authentry' ); ?></p>
 				<pre class="authentry-code-block"><?php echo esc_html( $integration_enqueue_snippet ); ?></pre>
+
+				<h3 class="authentry-integration-subheading"><?php esc_html_e( 'Lifecycle events (passkeys and login)', 'authentry' ); ?></h3>
+				<p><?php esc_html_e( 'Hook these actions to log activity, send emails, or sync external systems. Never log challenges, public keys, signatures, session tokens, or full credential IDs.', 'authentry' ); ?></p>
+				<pre class="authentry-code-block"><?php echo esc_html( $integration_lifecycle_snippet ); ?></pre>
 			</div>
 
 			<div class="authentry-info-card">
@@ -2346,19 +2407,25 @@ AUTHENTRY_INTEGRATION_ENQUEUE;
 							<td>GET</td>
 							<td><code>/wp-json/authentry/v1/credentials</code></td>
 							<td><?php esc_html_e( 'Signed-in user', 'authentry' ); ?></td>
-							<td><?php esc_html_e( 'List credentials for the current user', 'authentry' ); ?></td>
+							<td><?php esc_html_e( 'List credentials (optional user_id for admins managing another user)', 'authentry' ); ?></td>
+						</tr>
+						<tr>
+							<td>DELETE</td>
+							<td><code>/wp-json/authentry/v1/credentials</code></td>
+							<td><?php esc_html_e( 'Signed-in user', 'authentry' ); ?></td>
+							<td><?php esc_html_e( 'Delete all credentials for the current user, or for user_id when permitted', 'authentry' ); ?></td>
 						</tr>
 						<tr>
 							<td>DELETE</td>
 							<td><code>/wp-json/authentry/v1/credential/{id}</code></td>
 							<td><?php esc_html_e( 'Signed-in user', 'authentry' ); ?></td>
-							<td><?php esc_html_e( 'Delete one credential by numeric row id', 'authentry' ); ?></td>
+							<td><?php esc_html_e( 'Delete one credential by numeric row id (optional user_id for admins)', 'authentry' ); ?></td>
 						</tr>
 						<tr>
 							<td>POST</td>
 							<td><code>/wp-json/authentry/v1/credential/{id}/rename</code></td>
 							<td><?php esc_html_e( 'Signed-in user', 'authentry' ); ?></td>
-							<td><?php esc_html_e( 'Rename a credential (device_name in JSON body)', 'authentry' ); ?></td>
+							<td><?php esc_html_e( 'Rename a credential (device_name in JSON body; optional user_id for admins)', 'authentry' ); ?></td>
 						</tr>
 					</tbody>
 				</table>

@@ -3,7 +3,7 @@
  * Plugin Name:       Authentry
  * Plugin URI:        https://hossein.uk/#projects
  * Description:       Passwordless Login for WordPress. Fast, secure, and modern biometric login with fingerprint, Face ID, Touch ID, Windows Hello, and hardware security keys via WebAuthn.
- * Version:           1.1.1
+ * Version:           1.2.0
  * Author:            Hossein
  * Author URI:        https://hossein.uk
  * License:           GPL-2.0+
@@ -17,7 +17,7 @@
 defined( 'ABSPATH' ) || exit;
 
 // Plugin version and path constants.
-define( 'AUTHENTRY_VERSION', '1.1.1' );
+define( 'AUTHENTRY_VERSION', '1.2.0' );
 define( 'AUTHENTRY_PLUGIN_FILE', __FILE__ );
 define( 'AUTHENTRY_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'AUTHENTRY_PLUGIN_URL', plugin_dir_url( __FILE__ ) );

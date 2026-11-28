@@ -4,7 +4,7 @@ Tags:              passkey, webauthn, passwordless-login, fingerprint, login
 Requires at least: 6.0
 Tested up to:      7.0
 Requires PHP:      7.4
-Stable tag:        1.1.1
+Stable tag:        1.2.0
 License:           GPL-2.0+
 License URI:       https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -225,6 +225,13 @@ Step 2 - In `functions.php` or your login class:
 * `authentry_user_has_passkey`: filter whether a user has at least one registered passkey
 * `authentry_show_passkey_reminder`: control the built-in passkey setup reminder notice
 * `authentry_passkey_reminder_profile_url`: change the profile URL linked from the built-in reminder
+* `authentry_authenticate_user`: extra login policy after a valid passkey assertion (`WP_User` or `WP_Error`)
+* `authentry_passkey_satisfies_2fa`: whether a passkey login satisfies compatible 2FA plugins (default true)
+* `authentry_client_ip`: override the resolved client IP used for rate limiting
+* `authentry_rate_limit`: adjust rate-limit max / window per bucket
+* `authentry_allowed_origins`: exact-match list of allowed WebAuthn origins
+* `authentry_can_manage_user_passkeys`: whether the current user may manage another user's passkeys
+* `authentry_debug_log`: enable or disable gated debug logging (`authentry_log`)
 
 **User meta**
 
@@ -235,6 +242,7 @@ Step 2 - In `functions.php` or your login class:
 * `authentry_user_has_passkey( $user_id = 0 )`: returns true when the user has registered at least one passkey
 * `authentry_render_passkey_reminder( $args )`: echo the built-in reminder in a custom template or panel
 * `authentry_get_passkey_reminder_html( $args )`: return the reminder HTML as a string
+* `authentry_log( $message, $context = [] )`: gated debug log helper (no secrets)
 
 ### Actions
 
@@ -242,6 +250,12 @@ Step 2 - In `functions.php` or your login class:
 * `authentry_before_manage_passkeys` / `authentry_after_manage_passkeys`: fires before/after the management UI block
 * `authentry_before_render_login_button`: fires before sign-in button HTML is echoed in custom templates
 * `authentry_after_render_login_button`: fires after sign-in button HTML is echoed in custom templates
+* `authentry_passkey_registered`: after a credential is stored (`$credential_db_id`, `$user_id`, `$info`)
+* `authentry_passkey_renamed`: after a rename (`$credential_db_id`, `$user_id`, `$new_name`, `$actor_id`)
+* `authentry_passkey_deleted`: after a delete (`$credential_db_id`, `$user_id`, `$actor_id`)
+* `authentry_login_success`: after a successful passkey login (`$user`, `$credential_db_id`)
+* `authentry_login_failed`: when a passkey login attempt fails (`$reason_code`, `$user_id`, `$context`)
+* `authentry_rate_limited`: when a client hits a rate limit (`$bucket`, `$ip`)
 
 == Installation ==
 
@@ -316,6 +330,14 @@ Yes. The REST API endpoints used by Authentry bypass full-page caching automatic
 
 The user can still log in with their password (if they remember it), then remove the lost device's passkey from their profile. Administrators can also delete credentials directly from the user's profile in WP Admin.
 
+= Does a passkey bypass my 2FA plugin? =
+
+A successful passkey assertion already proves possession of the authenticator (and user verification when required). Authentry treats that as satisfying compatible 2FA plugins (Two Factor, WP 2FA) by default. You can change this with the `authentry_passkey_satisfies_2fa` filter. Wordfence Login Security and similar plugins may still show their own second step depending on how they hook into WordPress login.
+
+= My site is behind Cloudflare / a load balancer =
+
+Set **Authentry > Advanced > Client IP source** to match your proxy (for example Cloudflare or a trusted `X-Forwarded-For` hop). Incorrect settings can rate-limit the wrong address or trust spoofed headers. After changing this, confirm rate limiting still behaves as expected.
+
 = 🎨 I use a custom login page. How do I add passkey login? =
 
 Place `[authentry_button]` on your custom login page, or call `do_action( 'authentry_render_button' );` in your login template.
@@ -340,6 +362,24 @@ Disable **Enable on WordPress login form** under **Authentry > General** if you 
 
 == Changelog ==
 
+= 1.2.0 =
+**Security**
+* Added upgrade/migration routine so new settings receive safe defaults on update.
+* Run WordPress authentication / account policy checks before creating a passkey session.
+* Bind login challenges to the browser (cookie) to reduce CSRF / challenge theft risk.
+* Trusted client IP resolution (including Cloudflare CIDRs) with a fixed-window rate limiter.
+* Anti-enumeration decoy challenges for unknown usernames.
+* Enforce user verification when required and serve WebAuthn creation/request options from the server.
+* Validate assertion `userHandle`, allow `site_url` and `home_url` origins, catch `\Throwable` on verify paths, and reject invalid RP IDs.
+* Gated `authentry_log()` debug helper (no secrets in logs).
+
+**Fixes**
+* Administrators can manage other users' passkeys (list, rename, delete, remove all) from the profile UI.
+* Rename rejects empty names and caps length at 100 characters.
+* Challenge expiry admin field minimum matches the sanitizer (60 seconds).
+* Uninstall removes Authentry user meta when "Remove all data on uninstall" is enabled.
+* New lifecycle actions for register, rename, delete, login success/failure, and rate limiting (see Developer Hooks).
+
 = 1.1.1 =
 * Fixed password field staying disabled (greyed out and non-editable) after clicking “Use password instead” when Button position is set to “Replace password field”.
 
@@ -354,6 +394,9 @@ Disable **Enable on WordPress login form** under **Authentry > General** if you 
 * Initial release.
 
 == Upgrade Notice ==
+
+= 1.2.0 =
+Security release. Recommended for all users. Check Authentry → Advanced → Client IP source if your site is behind Cloudflare or a proxy.
 
 = 1.1.0 =
 Optional passkey setup reminders and developer helpers for detecting users without passkeys. Enable under Authentry > General when you are ready.
