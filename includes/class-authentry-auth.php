@@ -474,14 +474,20 @@ class Authentry_Auth {
 		$session_token = $this->generate_session_token();
 		$expiry        = (int) authentry_get( 'challenge_expiry', 300 );
 
+		// Browser binding prevents login CSRF (challenge signed in one browser, POSTed from another).
+		$binding      = bin2hex( random_bytes( 16 ) );
+		$binding_hash = hash( 'sha256', $binding );
+		$this->store_login_binding_cookie( $session_token, $binding, $expiry );
+
 		// Store challenge with mode metadata. user_id=0 means usernameless account discovery at verify time.
 		set_transient(
 			'authentry_challenge_' . $session_token,
 			[
-				'challenge'           => base64_encode( $challenge_bytes ),
-				'user_id'             => $user ? (int) $user->ID : 0,
-				'is_usernameless'     => $is_usernameless,
-				'identifier_entered'  => $is_usernameless ? '' : $username_or_email,
+				'challenge'          => base64_encode( $challenge_bytes ),
+				'user_id'            => $user ? (int) $user->ID : 0,
+				'is_usernameless'    => $is_usernameless,
+				'identifier_entered' => $is_usernameless ? '' : $username_or_email,
+				'binding_hash'       => $binding_hash,
 			],
 			$expiry
 		);
@@ -548,6 +554,15 @@ class Authentry_Auth {
 
 			if ( false === $transient_data || ! is_array( $transient_data ) ) {
 				return new \WP_Error( 'invalid_challenge', __( 'Challenge expired or invalid. Please try again.', 'authentry' ) );
+			}
+
+			// Require browser binding for challenges created with binding_hash (1.2.0+).
+			// Pre-upgrade transients without the key are accepted until they expire naturally.
+			if ( isset( $transient_data['binding_hash'] ) && is_string( $transient_data['binding_hash'] ) && '' !== $transient_data['binding_hash'] ) {
+				if ( ! $this->verify_and_consume_login_binding( $session_token, $transient_data['binding_hash'] ) ) {
+					delete_transient( $transient_key );
+					return new \WP_Error( 'invalid_challenge', __( 'Challenge expired or invalid. Please try again.', 'authentry' ) );
+				}
 			}
 
 			// Delete transient immediately — single use only.
@@ -1823,6 +1838,172 @@ class Authentry_Auth {
 		}
 
 		return '1' === get_user_meta( $user_id, 'authentry_password_login_verified', true );
+	}
+
+	/**
+	 * Cookie name for login challenge browser bindings.
+	 *
+	 * @since 1.2.0
+	 * @var   string
+	 */
+	private const LOGIN_BINDING_COOKIE = 'authentry_login_binding';
+
+	/**
+	 * Maximum concurrent login challenge bindings kept in the cookie map.
+	 *
+	 * @since 1.2.0
+	 * @var   int
+	 */
+	private const LOGIN_BINDING_MAX = 5;
+
+	/**
+	 * Store a login challenge binding in an HttpOnly cookie map.
+	 *
+	 * Cookie value is JSON `{ session_token: binding }`, capped at
+	 * {@see self::LOGIN_BINDING_MAX} entries (oldest dropped).
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $session_token Challenge session token (hex).
+	 * @param  string $binding       Raw binding secret (hex).
+	 * @param  int    $expiry        Lifetime in seconds (matches challenge expiry).
+	 * @return void
+	 */
+	private function store_login_binding_cookie( string $session_token, string $binding, int $expiry ): void {
+		$map = $this->read_login_binding_map();
+
+		// Drop existing entry for this token, then append as newest.
+		unset( $map[ $session_token ] );
+		$map[ $session_token ] = $binding;
+
+		// Cap map size: remove oldest keys first (insertion order in PHP arrays).
+		while ( count( $map ) > self::LOGIN_BINDING_MAX ) {
+			reset( $map );
+			$oldest = key( $map );
+			unset( $map[ $oldest ] );
+		}
+
+		$this->write_login_binding_cookie( $map, $expiry );
+	}
+
+	/**
+	 * Verify the browser binding for a session token and remove it from the cookie.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $session_token Challenge session token.
+	 * @param  string $binding_hash  SHA-256 hex of the expected binding.
+	 * @return bool                  True when the cookie entry matches.
+	 */
+	private function verify_and_consume_login_binding( string $session_token, string $binding_hash ): bool {
+		$map = $this->read_login_binding_map();
+
+		if ( ! isset( $map[ $session_token ] ) || ! is_string( $map[ $session_token ] ) || '' === $map[ $session_token ] ) {
+			return false;
+		}
+
+		$binding = $map[ $session_token ];
+		$ok      = hash_equals( $binding_hash, hash( 'sha256', $binding ) );
+
+		// Always consume the entry (success or mismatch) to prevent reuse.
+		unset( $map[ $session_token ] );
+		$expiry = (int) authentry_get( 'challenge_expiry', 300 );
+		$this->write_login_binding_cookie( $map, $expiry );
+
+		return $ok;
+	}
+
+	/**
+	 * Read and validate the login binding cookie map.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return array<string, string> Token => binding pairs.
+	 */
+	private function read_login_binding_map(): array {
+		if ( empty( $_COOKIE[ self::LOGIN_BINDING_COOKIE ] ) || ! is_string( $_COOKIE[ self::LOGIN_BINDING_COOKIE ] ) ) {
+			return [];
+		}
+
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- validated via regex below.
+		$raw = wp_unslash( $_COOKIE[ self::LOGIN_BINDING_COOKIE ] );
+		$decoded = json_decode( $raw, true );
+
+		if ( ! is_array( $decoded ) ) {
+			return [];
+		}
+
+		$map = [];
+		foreach ( $decoded as $token => $binding ) {
+			if ( ! is_string( $token ) || ! is_string( $binding ) ) {
+				continue;
+			}
+			// Session tokens are 64 hex chars; bindings are 32 hex chars.
+			if ( ! preg_match( '/^[a-f0-9]{64}$/', $token ) || ! preg_match( '/^[a-f0-9]{32}$/', $binding ) ) {
+				continue;
+			}
+			$map[ $token ] = $binding;
+		}
+
+		return $map;
+	}
+
+	/**
+	 * Write the login binding cookie (or clear it when the map is empty).
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  array<string, string> $map    Token => binding pairs.
+	 * @param  int                   $expiry Lifetime in seconds from now.
+	 * @return void
+	 */
+	private function write_login_binding_cookie( array $map, int $expiry ): void {
+		$path   = ( defined( 'COOKIEPATH' ) && is_string( COOKIEPATH ) && '' !== COOKIEPATH ) ? COOKIEPATH : '/';
+		$domain = ( defined( 'COOKIE_DOMAIN' ) && is_string( COOKIE_DOMAIN ) ) ? COOKIE_DOMAIN : '';
+		$secure = is_ssl();
+
+		if ( empty( $map ) ) {
+			// Expire the cookie immediately.
+			setcookie(
+				self::LOGIN_BINDING_COOKIE,
+				'',
+				[
+					'expires'  => time() - YEAR_IN_SECONDS,
+					'path'     => $path,
+					'domain'   => $domain,
+					'secure'   => $secure,
+					'httponly' => true,
+					'samesite' => 'Strict',
+				]
+			);
+			unset( $_COOKIE[ self::LOGIN_BINDING_COOKIE ] );
+			return;
+		}
+
+		$value = wp_json_encode( $map );
+		if ( ! is_string( $value ) || '' === $value ) {
+			return;
+		}
+
+		setcookie(
+			self::LOGIN_BINDING_COOKIE,
+			$value,
+			[
+				'expires'  => time() + max( 1, $expiry ),
+				'path'     => $path,
+				'domain'   => $domain,
+				'secure'   => $secure,
+				'httponly' => true,
+				'samesite' => 'Strict',
+			]
+		);
+
+		// Keep the in-request cookie map in sync for same-request verify edge cases.
+		$_COOKIE[ self::LOGIN_BINDING_COOKIE ] = $value;
 	}
 
 	/**
