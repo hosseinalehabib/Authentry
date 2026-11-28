@@ -652,56 +652,59 @@ function authentry_init(): void {
     require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-settings.php';
 
     // Load all class files explicitly (autoloader covers most, but let's be safe).
-    $includes = [
-        'class-authentry-installer.php',
-        'class-authentry-cbor.php',
-        'class-authentry-crypto.php',
-        'class-authentry-auth.php',
-        'class-authentry-api.php',
-        'class-authentry-admin.php',
-        'class-authentry-profile.php',
-        'class-authentry-login.php',
-        'class-authentry-register.php',
-        'class-authentry-woocommerce.php',
-        'class-authentry-shortcode.php',
-        'class-authentry-passkey-reminder.php',
-        'class-authentry.php',
-    ];
+	$includes = [
+		'class-authentry-installer.php',
+		'class-authentry-cbor.php',
+		'class-authentry-crypto.php',
+		'class-authentry-auth.php',
+		'class-authentry-api.php',
+		'class-authentry-admin.php',
+		'class-authentry-profile.php',
+		'class-authentry-login.php',
+		'class-authentry-register.php',
+		'class-authentry-woocommerce.php',
+		'class-authentry-shortcode.php',
+		'class-authentry-passkey-reminder.php',
+		'class-authentry-compat.php',
+		'class-authentry.php',
+	];
 
-    foreach ( $includes as $file ) {
-        $path = AUTHENTRY_PLUGIN_DIR . 'includes/' . $file;
-        if ( file_exists( $path ) ) {
-            require_once $path;
-        }
-    }
+	foreach ( $includes as $file ) {
+		$path = AUTHENTRY_PLUGIN_DIR . 'includes/' . $file;
+		if ( file_exists( $path ) ) {
+			require_once $path;
+		}
+	}
 
-    // Wire dependencies.
-    $cbor   = new Authentry_CBOR();
-    $crypto = new Authentry_Crypto();
-    $auth   = new Authentry_Auth( $cbor, $crypto );
-    $api    = new Authentry_API( $auth );
-    $admin       = new Authentry_Admin();
-    $profile     = new Authentry_Profile( $auth );
-    $login       = new Authentry_Login();
-    $register    = new Authentry_Register( $auth );
-    $woocommerce = new Authentry_WooCommerce( $register );
-    $shortcode   = new Authentry_Shortcode( $auth );
-    $reminder    = new Authentry_Passkey_Reminder();
+	// Wire dependencies.
+	$cbor        = new Authentry_CBOR();
+	$crypto      = new Authentry_Crypto();
+	$auth        = new Authentry_Auth( $cbor, $crypto );
+	$api         = new Authentry_API( $auth );
+	$admin       = new Authentry_Admin();
+	$profile     = new Authentry_Profile( $auth );
+	$login       = new Authentry_Login();
+	$register    = new Authentry_Register( $auth );
+	$woocommerce = new Authentry_WooCommerce( $register );
+	$shortcode   = new Authentry_Shortcode( $auth );
+	$reminder    = new Authentry_Passkey_Reminder();
+	$compat      = new Authentry_Compat();
 
-    // Bootstrap core.
-    $plugin = new Authentry(
-        $auth,
-        $api,
-        $admin,
-        $profile,
-        $login,
-        $register,
-        $woocommerce,
-        $shortcode,
-        $reminder
-    );
+	// Bootstrap core.
+	$plugin = new Authentry(
+		$auth,
+		$api,
+		$admin,
+		$profile,
+		$login,
+		$register,
+		$woocommerce,
+		$shortcode,
+		$reminder,
+		$compat
+	);
 
-    $plugin->run();
+	$plugin->run();
 }
 add_action( 'init', 'authentry_load_textdomain', 0 );
 add_action( 'init', 'authentry_init', 1 );

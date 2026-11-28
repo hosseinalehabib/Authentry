@@ -85,6 +85,14 @@ class Authentry {
 	private Authentry_Passkey_Reminder $reminder;
 
 	/**
+	 * Third-party login / 2FA compatibility component.
+	 *
+	 * @since 1.2.0
+	 * @var   Authentry_Compat
+	 */
+	private Authentry_Compat $compat;
+
+	/**
 	 * WebAuthn auth handler (password-first policy tracking).
 	 *
 	 * @since 1.0.0
@@ -98,15 +106,16 @@ class Authentry {
 	 * @since  1.0.0
 	 * @author Hossein <hi@hossein.uk>
 	 *
-	 * @param  Authentry_Auth        $auth        WebAuthn handler.
-	 * @param  Authentry_API         $api         REST API component.
-	 * @param  Authentry_Admin       $admin       Admin settings component.
-	 * @param  Authentry_Profile     $profile     User profile component.
-	 * @param  Authentry_Login       $login       Login form component.
-	 * @param  Authentry_Register    $register    Register form component.
-	 * @param  Authentry_WooCommerce $woocommerce WooCommerce integration.
+	 * @param  Authentry_Auth             $auth        WebAuthn handler.
+	 * @param  Authentry_API              $api         REST API component.
+	 * @param  Authentry_Admin            $admin       Admin settings component.
+	 * @param  Authentry_Profile          $profile     User profile component.
+	 * @param  Authentry_Login            $login       Login form component.
+	 * @param  Authentry_Register         $register    Register form component.
+	 * @param  Authentry_WooCommerce      $woocommerce WooCommerce integration.
 	 * @param  Authentry_Shortcode        $shortcode   Shortcode component.
 	 * @param  Authentry_Passkey_Reminder $reminder    Passkey reminder component.
+	 * @param  Authentry_Compat           $compat      Third-party compatibility component.
 	 */
 	public function __construct(
 		Authentry_Auth $auth,
@@ -117,7 +126,8 @@ class Authentry {
 		Authentry_Register $register,
 		Authentry_WooCommerce $woocommerce,
 		Authentry_Shortcode $shortcode,
-		Authentry_Passkey_Reminder $reminder
+		Authentry_Passkey_Reminder $reminder,
+		Authentry_Compat $compat
 	) {
 		$this->auth         = $auth;
 		$this->api          = $api;
@@ -128,6 +138,7 @@ class Authentry {
 		$this->woocommerce  = $woocommerce;
 		$this->shortcode    = $shortcode;
 		$this->reminder     = $reminder;
+		$this->compat       = $compat;
 	}
 
 	/**
@@ -147,6 +158,7 @@ class Authentry {
 		$this->woocommerce->register_hooks();
 		$this->shortcode->register_hooks();
 		$this->reminder->register_hooks();
+		$this->compat->register_hooks();
 
 		// Allow shortcodes and other code to load passkey JS/CSS when output runs after the main enqueue hook.
 		add_action( 'authentry_enqueue_public_assets', [ $this, 'enqueue_public_assets' ] );

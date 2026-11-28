@@ -748,7 +748,10 @@ class Authentry_Auth {
 			}
 
 			if ( ! $verified ) {
-				return new \WP_Error( 'signature_invalid', __( 'Signature verification failed.', 'authentry' ) );
+				// Known credential owner: count toward lockout plugins.
+				$sig_error = new \WP_Error( 'signature_invalid', __( 'Signature verification failed.', 'authentry' ) );
+				$this->fire_login_failed_for_user_id( $user_id, $sig_error );
+				return $sig_error;
 			}
 
 			// ----------------------------------------------------------------
@@ -764,16 +767,20 @@ class Authentry_Auth {
 						'[Authentry] Sign count replay attack detected. Stored: '
 						. $stored_sign_count . ', Received: ' . $new_sign_count
 					);
-					return new \WP_Error(
+					$replay_error = new \WP_Error(
 						'replay_attack',
 						__( 'Authentication rejected: possible cloned authenticator detected.', 'authentry' )
 					);
+					$this->fire_login_failed_for_user_id( $user_id, $replay_error );
+					return $replay_error;
 				}
 			}
 
 			// ----------------------------------------------------------------
 			// 12. Update sign_count and last_used_at in DB.
 			// ----------------------------------------------------------------
+			// Counter update happens before policy checks: the assertion was valid
+			// even when a lockout / approval plugin later refuses the login.
 			$wpdb->update(
 				$wpdb->prefix . 'authentry_credentials',
 				[
@@ -786,36 +793,69 @@ class Authentry_Auth {
 			);
 
 			// ----------------------------------------------------------------
-			// 13. Log the user in.
+			// 13. Policy checks, then log the user in.
 			// ----------------------------------------------------------------
 			$user = get_userdata( $user_id );
 			if ( ! $user ) {
 				return new \WP_Error( 'invalid_user', __( 'User not found.', 'authentry' ) );
 			}
 
+			// Mark passkey login before filters/actions so 2FA shims and password-first tracking can detect it.
 			self::$passkey_login_in_progress = true;
-			wp_set_auth_cookie( $user_id, $remember );
-			do_action( 'wp_login', $user->user_login, $user );
-			self::$passkey_login_in_progress = false;
 
-			set_transient( 'authentry_passkey_login_' . $user_id, '1', MINUTE_IN_SECONDS );
+			try {
+				/**
+				 * Fires immediately before passkey login runs authenticate / wp_login hooks.
+				 *
+				 * Used by {@see Authentry_Compat} to activate 2FA satisfaction shims.
+				 *
+				 * @since 1.2.0
+				 *
+				 * @param \WP_User $user User about to be logged in.
+				 */
+				do_action( 'authentry_before_passkey_login_hooks', $user );
 
-			$redirect_url = authentry_get( 'redirect_url', home_url( '/' ) );
+				$policy = $this->run_login_policy_checks( $user );
+				if ( is_wp_error( $policy ) ) {
+					$this->fire_login_failed_for_user_id( $user_id, $policy );
+					return $policy;
+				}
 
-			/**
-			 * Filter the redirect URL after successful passkey login.
-			 *
-			 * @since 1.0.0
-			 *
-			 * @param string   $redirect_url The target URL.
-			 * @param \WP_User $user         The logged-in user.
-			 */
-			$redirect_url = apply_filters( 'authentry_redirect_url', $redirect_url, $user );
+				wp_set_auth_cookie( $user_id, $remember );
+				do_action( 'wp_login', $user->user_login, $user );
 
-			return [
-				'success'      => true,
-				'redirect_url' => authentry_safe_redirect_url( (string) $redirect_url ),
-			];
+				set_transient( 'authentry_passkey_login_' . $user_id, '1', MINUTE_IN_SECONDS );
+
+				$redirect_url = authentry_get( 'redirect_url', home_url( '/' ) );
+
+				/**
+				 * Filter the redirect URL after successful passkey login.
+				 *
+				 * @since 1.0.0
+				 *
+				 * @param string   $redirect_url The target URL.
+				 * @param \WP_User $user         The logged-in user.
+				 */
+				$redirect_url = apply_filters( 'authentry_redirect_url', $redirect_url, $user );
+
+				return [
+					'success'      => true,
+					'redirect_url' => authentry_safe_redirect_url( (string) $redirect_url ),
+				];
+			} finally {
+				/**
+				 * Fires after passkey login hooks complete (success or policy failure).
+				 *
+				 * Always runs so 2FA shims are removed even if a plugin calls exit
+				 * inside wp_login (exit skips finally in PHP — shims are request-scoped).
+				 *
+				 * @since 1.2.0
+				 *
+				 * @param \WP_User $user User involved in the passkey login attempt.
+				 */
+				do_action( 'authentry_after_passkey_login_hooks', $user );
+				self::$passkey_login_in_progress = false;
+			}
 
 		} catch ( \Exception $e ) {
 			self::$passkey_login_in_progress = false;
@@ -825,6 +865,171 @@ class Authentry_Auth {
 				__( 'Authentication failed. Please try again.', 'authentry' )
 			);
 		}
+	}
+
+	/**
+	 * Run WordPress and Authentry login policy checks before setting the auth cookie.
+	 *
+	 * Honours multisite spam flags, optional `authenticate` / `wp_authenticate_user`
+	 * filters (lockouts, approval plugins), and {@see 'authentry_authenticate_user'}.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_User $user Candidate user after a valid passkey assertion.
+	 * @return true|\WP_Error True when login is allowed; WP_Error with code `login_blocked` otherwise.
+	 */
+	private function run_login_policy_checks( \WP_User $user ) {
+		// Multisite: spam-marked users must never receive a session.
+		if ( is_multisite() && is_user_spammy( $user ) ) {
+			return $this->login_blocked_error(
+				new \WP_Error(
+					'account_disabled',
+					__( 'Sign-in is not allowed for this account.', 'authentry' )
+				)
+			);
+		}
+
+		// Optional: run the core authenticate filter chain (lockouts, CAPTCHA, etc.).
+		if ( '1' === authentry_get( 'run_authenticate_filter', '1' ) ) {
+			/**
+			 * Core authentication filter. Receives a WP_User so password callbacks pass through.
+			 *
+			 * @param \WP_User|null|\WP_Error $user     User object from passkey verification.
+			 * @param string                 $username User login.
+			 * @param string                 $password Empty; passkey already proved possession.
+			 */
+			$auth_result = apply_filters( 'authenticate', $user, $user->user_login, '' );
+
+			if ( is_wp_error( $auth_result ) ) {
+				return $this->login_blocked_error( $auth_result );
+			}
+
+			if ( ! $auth_result instanceof \WP_User || (int) $auth_result->ID !== (int) $user->ID ) {
+				return $this->login_blocked_error(
+					new \WP_Error(
+						'login_blocked',
+						__( 'Sign-in is not allowed for this account.', 'authentry' )
+					)
+				);
+			}
+
+			$user = $auth_result;
+		}
+
+		// Core filter used by approval / lockout plugins (e.g. New User Approve, Limit Login Attempts).
+		$user_result = apply_filters( 'wp_authenticate_user', $user, '' );
+
+		if ( is_wp_error( $user_result ) ) {
+			return $this->login_blocked_error( $user_result );
+		}
+
+		if ( ! $user_result instanceof \WP_User || (int) $user_result->ID !== (int) $user->ID ) {
+			return $this->login_blocked_error(
+				new \WP_Error(
+					'login_blocked',
+					__( 'Sign-in is not allowed for this account.', 'authentry' )
+				)
+			);
+		}
+
+		$user = $user_result;
+
+		/**
+		 * Filter whether a user may complete a passkey login.
+		 *
+		 * Return a WP_Error to deny the login with a generic blocked response.
+		 *
+		 * @since 1.2.0
+		 *
+		 * @param \WP_User|\WP_Error $user User after core authentication filters.
+		 */
+		$custom = apply_filters( 'authentry_authenticate_user', $user );
+
+		if ( is_wp_error( $custom ) ) {
+			return $this->login_blocked_error( $custom );
+		}
+
+		if ( ! $custom instanceof \WP_User || (int) $custom->ID !== (int) $user->ID ) {
+			return $this->login_blocked_error(
+				new \WP_Error(
+					'login_blocked',
+					__( 'Sign-in is not allowed for this account.', 'authentry' )
+				)
+			);
+		}
+
+		return true;
+	}
+
+	/**
+	 * Normalize a third-party denial into a generic `login_blocked` REST-safe error.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_Error $source Original error from a filter or policy check.
+	 * @return \WP_Error         Always uses code `login_blocked` and a plain-text message.
+	 */
+	private function login_blocked_error( \WP_Error $source ): \WP_Error {
+		$message = $this->safe_wp_error_message( $source );
+
+		if ( '' === $message ) {
+			$message = __( 'Sign-in is not allowed for this account.', 'authentry' );
+		}
+
+		return new \WP_Error( 'login_blocked', $message );
+	}
+
+	/**
+	 * Extract a plain-text message from a WP_Error (strip tags; reject HTML-heavy strings).
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_Error $error Source error.
+	 * @return string           Safe plain message, or empty when unsuitable for JSON.
+	 */
+	private function safe_wp_error_message( \WP_Error $error ): string {
+		$raw = $error->get_error_message();
+
+		if ( ! is_string( $raw ) || '' === $raw ) {
+			return '';
+		}
+
+		// Drop tags; if the result is empty the original was markup-only (unsafe for JSON clients).
+		$plain = trim( wp_strip_all_tags( $raw ) );
+
+		return $plain;
+	}
+
+	/**
+	 * Fire {@see 'wp_login_failed'} for a known user so lockout plugins count the attempt.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  int       $user_id WordPress user ID (must be > 0).
+	 * @param  \WP_Error $error   Failure reason.
+	 * @return void
+	 */
+	private function fire_login_failed_for_user_id( int $user_id, \WP_Error $error ): void {
+		if ( $user_id <= 0 ) {
+			return;
+		}
+
+		$user = get_userdata( $user_id );
+		if ( ! $user instanceof \WP_User ) {
+			return;
+		}
+
+		/**
+		 * Standard WordPress failed-login action (second arg supported since WP 5.4).
+		 *
+		 * @param string   $user_login Username.
+		 * @param \WP_Error $error     Error object.
+		 */
+		do_action( 'wp_login_failed', $user->user_login, $error );
 	}
 
 	// =========================================================================

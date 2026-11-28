@@ -311,6 +311,7 @@ class Authentry_Settings {
 			'max_passkeys'                 => 5,
 			'challenge_expiry'             => 300,
 			'require_password_first'       => '0',
+			'run_authenticate_filter'      => '1',
 			'rp_id'                        => authentry_get_default_rp_id(),
 			'rp_name'                      => get_bloginfo( 'name' ),
 			'remove_data_on_uninstall'     => '0',
@@ -446,11 +447,12 @@ class Authentry_Settings {
 			);
 		}
 
-		$values['max_passkeys']           = max( 1, min( 20, absint( $values['max_passkeys'] ?? 5 ) ) );
-		$values['challenge_expiry']       = max( 60, min( 3600, absint( $values['challenge_expiry'] ?? 300 ) ) );
-		$values['require_password_first'] = self::sanitize_checkbox_value( $values['require_password_first'] ?? '0' );
-		$values['rp_id']                  = sanitize_text_field( (string) ( $values['rp_id'] ?? authentry_get_default_rp_id() ) );
-		$values['rp_name']                = sanitize_text_field( (string) ( $values['rp_name'] ?? get_bloginfo( 'name' ) ) );
+		$values['max_passkeys']             = max( 1, min( 20, absint( $values['max_passkeys'] ?? 5 ) ) );
+		$values['challenge_expiry']         = max( 60, min( 3600, absint( $values['challenge_expiry'] ?? 300 ) ) );
+		$values['require_password_first']   = self::sanitize_checkbox_value( $values['require_password_first'] ?? '0' );
+		$values['run_authenticate_filter']  = self::sanitize_checkbox_value( $values['run_authenticate_filter'] ?? '1' );
+		$values['rp_id']                    = sanitize_text_field( (string) ( $values['rp_id'] ?? authentry_get_default_rp_id() ) );
+		$values['rp_name']                  = sanitize_text_field( (string) ( $values['rp_name'] ?? get_bloginfo( 'name' ) ) );
 		$values['remove_data_on_uninstall'] = self::sanitize_checkbox_value( $values['remove_data_on_uninstall'] ?? '0' );
 
 		return $values;

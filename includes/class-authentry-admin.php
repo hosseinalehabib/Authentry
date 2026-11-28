@@ -1101,6 +1101,21 @@ class Authentry_Admin {
 				'description' => __( 'When enabled, users must sign in with a password at least once before they can add their first passkey, so enrollment is tied to an existing secret.', 'authentry' ),
 			]
 		);
+
+		add_settings_field(
+			'authentry_run_authenticate_filter',
+			esc_html__( 'Respect lockouts and account approval from other plugins', 'authentry' ),
+			[ $this, 'render_field_checkbox' ],
+			$page,
+			$section,
+			[
+				'key'         => 'run_authenticate_filter',
+				'group'       => Authentry_Settings::GROUP_SECURITY,
+				'default'     => '1',
+				'aria_label'  => __( 'Respect lockouts and account approval from other plugins', 'authentry' ),
+				'description' => __( 'Respect lockouts and account approval from other plugins. Turn off only if a plugin wrongly blocks passkey logins.', 'authentry' ),
+			]
+		);
 	}
 
 	/**

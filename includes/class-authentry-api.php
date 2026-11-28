@@ -714,6 +714,7 @@ class Authentry_API {
 			'max_passkeys_reached'  => 422,
 			'signature_invalid'     => 401,
 			'replay_attack'         => 401,
+			'login_blocked'         => 403,
 			'unsupported_algorithm' => 400,
 			'rate_limit_exceeded'   => 429,
 			'db_error'              => 500,
