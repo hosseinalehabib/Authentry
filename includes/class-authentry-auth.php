@@ -442,7 +442,7 @@ class Authentry_Auth {
 				'device_name'   => $device_name,
 			];
 
-		} catch ( \Exception $e ) {
+		} catch ( \Throwable $e ) {
 			error_log( '[Authentry] Registration error: ' . $e->getMessage() );
 			return new \WP_Error(
 				'registration_failed',
@@ -819,6 +819,17 @@ class Authentry_Auth {
 				return new \WP_Error( 'invalid_user', __( 'User not found.', 'authentry' ) );
 			}
 
+			// WebAuthn §7.2 step 6: userHandle must match the credential owner when present.
+			$user_handle_b64 = $credential['response']['userHandle'] ?? '';
+			if ( is_string( $user_handle_b64 ) && '' !== $user_handle_b64 ) {
+				if ( ! $this->assertion_user_handle_matches( $user_id, $user_handle_b64 ) ) {
+					if ( ! $detailed_errors ) {
+						return $this->generic_passkey_login_failed_error();
+					}
+					return new \WP_Error( 'passkey_login_failed', __( 'We couldn\'t sign you in with a passkey. Try again, use a different passkey, or sign in with your password.', 'authentry' ) );
+				}
+			}
+
 			// ----------------------------------------------------------------
 			// 4. Decode authData.
 			// ----------------------------------------------------------------
@@ -1012,7 +1023,7 @@ class Authentry_Auth {
 				self::$passkey_login_in_progress = false;
 			}
 
-		} catch ( \Exception $e ) {
+		} catch ( \Throwable $e ) {
 			self::$passkey_login_in_progress = false;
 			error_log( '[Authentry] Authentication error: ' . $e->getMessage() );
 			return new \WP_Error(
@@ -1688,23 +1699,80 @@ class Authentry_Auth {
 	 * @return true|\WP_Error          True on success, WP_Error on mismatch.
 	 */
 	private function verify_origin( string $received_origin ) {
-		$site_url = get_site_url();
-		$parsed   = wp_parse_url( $site_url );
-
-		// Build expected origin: scheme://host[:port]
-		$expected_origin = strtolower( $parsed['scheme'] ) . '://' . strtolower( $parsed['host'] );
-		if ( isset( $parsed['port'] ) ) {
-			$expected_origin .= ':' . $parsed['port'];
-		}
-
+		$allowed = $this->get_allowed_origins();
 		$received_origin_normalized = rtrim( strtolower( $received_origin ), '/' );
 
-		if ( $expected_origin !== $received_origin_normalized ) {
-			error_log( '[Authentry] Origin mismatch. Expected: ' . $expected_origin . ', Got: ' . $received_origin );
-			return new \WP_Error( 'origin_mismatch', __( 'Origin mismatch.', 'authentry' ) );
+		foreach ( $allowed as $expected_origin ) {
+			if ( hash_equals( $expected_origin, $received_origin_normalized ) ) {
+				return true;
+			}
 		}
 
-		return true;
+		error_log(
+			'[Authentry] Origin mismatch. Received: ' . $received_origin_normalized
+			. '; Allowed: ' . implode( ', ', $allowed )
+		);
+
+		return new \WP_Error( 'origin_mismatch', __( 'Origin mismatch.', 'authentry' ) );
+	}
+
+	/**
+	 * Build the list of allowed WebAuthn origins from site_url and home_url.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return string[] Lowercase scheme://host[:port] origins.
+	 */
+	private function get_allowed_origins(): array {
+		$origins = [];
+		foreach ( [ get_site_url(), get_home_url() ] as $url ) {
+			$parsed = wp_parse_url( (string) $url );
+			if ( ! is_array( $parsed ) || empty( $parsed['scheme'] ) || empty( $parsed['host'] ) ) {
+				continue;
+			}
+			$origin = strtolower( (string) $parsed['scheme'] ) . '://' . strtolower( (string) $parsed['host'] );
+			if ( ! empty( $parsed['port'] ) ) {
+				$origin .= ':' . (int) $parsed['port'];
+			}
+			$origins[ $origin ] = $origin;
+		}
+
+		$origins = array_values( $origins );
+
+		/**
+		 * Filter the allowed WebAuthn origins (exact match, lowercase).
+		 *
+		 * @since 1.2.0
+		 *
+		 * @param string[] $origins Allowed origins.
+		 */
+		$filtered = apply_filters( 'authentry_allowed_origins', $origins );
+
+		return is_array( $filtered ) ? array_values( array_filter( array_map( 'strval', $filtered ) ) ) : $origins;
+	}
+
+	/**
+	 * Whether an assertion userHandle matches the credential owner's known handles.
+	 *
+	 * Accepts the opaque meta handle or the legacy base64url of the numeric user ID string.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  int    $user_id       Credential owner.
+	 * @param  string $received_b64  Base64url userHandle from the client.
+	 * @return bool
+	 */
+	private function assertion_user_handle_matches( int $user_id, string $received_b64 ): bool {
+		$opaque = get_user_meta( $user_id, 'authentry_webauthn_user_handle', true );
+		if ( is_string( $opaque ) && '' !== $opaque && hash_equals( $opaque, $received_b64 ) ) {
+			return true;
+		}
+
+		// Legacy credentials: handle bytes are the ASCII user ID string.
+		$legacy = $this->base64url_encode( (string) $user_id );
+		return hash_equals( $legacy, $received_b64 );
 	}
 
 	/**
