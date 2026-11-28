@@ -355,9 +355,6 @@ Disable **Enable on WordPress login form** under **Authentry > General** if you 
 
 == Upgrade Notice ==
 
-= 1.1.1 =
-Fixes the login password field not becoming editable after “Use password instead” in Replace password field mode. Update to 1.1.1 if you use that layout.
-
 = 1.1.0 =
 Optional passkey setup reminders and developer helpers for detecting users without passkeys. Enable under Authentry > General when you are ready.
 

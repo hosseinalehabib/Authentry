@@ -837,7 +837,7 @@
 		 * WordPress core {@see wp-admin/js/user-profile.js} disables #user_pass while its row is
 		 * hidden (`display: none`), which leaves the field greyed out and non-interactive after reveal.
 		 *
-		 * @since   1.0.0
+		 * @since   1.1.1
 		 * @author  Hossein <hi@hossein.uk>
 		 *
 		 * @param   {HTMLInputElement|null} passwordInput The login password input, if present.
