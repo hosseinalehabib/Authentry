@@ -93,6 +93,8 @@ class Authentry_Admin {
 		add_action( 'admin_enqueue_scripts', [ $this, 'enqueue_admin_menu_icon_styles' ] );
 		add_action( 'admin_enqueue_scripts', [ $this, 'enqueue_admin_assets' ] );
 		add_filter( 'admin_body_class', [ $this, 'append_admin_body_class' ] );
+		add_action( 'admin_notices', [ $this, 'maybe_show_proxy_ip_notice' ] );
+		add_action( 'wp_ajax_authentry_dismiss_proxy_notice', [ $this, 'ajax_dismiss_proxy_notice' ] );
 		$this->register_admin_screen_load_hooks();
 	}
 
@@ -1081,7 +1083,7 @@ class Authentry_Admin {
 				'key'         => 'challenge_expiry',
 				'group'       => Authentry_Settings::GROUP_SECURITY,
 				'default'     => '300',
-				'min'         => '30',
+				'min'         => '60',
 				'max'         => '3600',
 				'description' => __( 'How long a WebAuthn challenge remains valid on the server. Shorter values are stricter; longer values tolerate slow networks but widen the window for replay if a challenge leaked.', 'authentry' ),
 			]
@@ -1099,6 +1101,82 @@ class Authentry_Admin {
 				'default'     => '0',
 				'aria_label'  => __( 'Require password login before first passkey setup', 'authentry' ),
 				'description' => __( 'When enabled, users must sign in with a password at least once before they can add their first passkey, so enrollment is tied to an existing secret.', 'authentry' ),
+			]
+		);
+
+		add_settings_field(
+			'authentry_run_authenticate_filter',
+			esc_html__( 'Respect lockouts and account approval from other plugins', 'authentry' ),
+			[ $this, 'render_field_checkbox' ],
+			$page,
+			$section,
+			[
+				'key'         => 'run_authenticate_filter',
+				'group'       => Authentry_Settings::GROUP_SECURITY,
+				'default'     => '1',
+				'aria_label'  => __( 'Respect lockouts and account approval from other plugins', 'authentry' ),
+				'description' => __( 'Respect lockouts and account approval from other plugins. Turn off only if a plugin wrongly blocks passkey logins.', 'authentry' ),
+			]
+		);
+
+		add_settings_field(
+			'authentry_detailed_login_errors',
+			esc_html__( 'Detailed login error messages', 'authentry' ),
+			[ $this, 'render_field_checkbox' ],
+			$page,
+			$section,
+			[
+				'key'         => 'detailed_login_errors',
+				'group'       => Authentry_Settings::GROUP_SECURITY,
+				'default'     => '0',
+				'aria_label'  => __( 'Detailed login error messages', 'authentry' ),
+				'description' => __( 'Helpful messages for users, but reveal whether an account exists and whether it has passkeys. Leave off to prevent account enumeration.', 'authentry' ),
+			]
+		);
+
+		add_settings_field(
+			'authentry_user_verification',
+			esc_html__( 'User verification', 'authentry' ),
+			[ $this, 'render_field_user_verification' ],
+			$page,
+			$section,
+			[
+				'key'         => 'user_verification',
+				'group'       => Authentry_Settings::GROUP_SECURITY,
+				'default'     => 'preferred',
+				'description' => __( 'Preferred accepts a touch-only security key. Required demands a PIN, fingerprint, or face check on the device.', 'authentry' ),
+			]
+		);
+
+		add_settings_field(
+			'authentry_rate_limit_max',
+			esc_html__( 'Rate limit max requests', 'authentry' ),
+			[ $this, 'render_field_number' ],
+			$page,
+			$section,
+			[
+				'key'         => 'rate_limit_max',
+				'group'       => Authentry_Settings::GROUP_SECURITY,
+				'default'     => '10',
+				'min'         => '3',
+				'max'         => '100',
+				'description' => __( 'Maximum requests per client IP in each rate-limit window, per endpoint bucket (challenge, verify, register).', 'authentry' ),
+			]
+		);
+
+		add_settings_field(
+			'authentry_rate_limit_window',
+			esc_html__( 'Rate limit window (seconds)', 'authentry' ),
+			[ $this, 'render_field_number' ],
+			$page,
+			$section,
+			[
+				'key'         => 'rate_limit_window',
+				'group'       => Authentry_Settings::GROUP_SECURITY,
+				'default'     => '60',
+				'min'         => '10',
+				'max'         => '3600',
+				'description' => __( 'Fixed window length for rate limiting. Counters reset when the window rolls over.', 'authentry' ),
 			]
 		);
 	}
@@ -1144,6 +1222,34 @@ class Authentry_Admin {
 				'group'       => Authentry_Settings::GROUP_SECURITY,
 				'default'     => get_bloginfo( 'name' ),
 				'description' => __( 'Human-readable site name shown in the browser or OS passkey picker; defaults to your site title.', 'authentry' ),
+			]
+		);
+
+		add_settings_field(
+			'authentry_ip_source',
+			esc_html__( 'Client IP source', 'authentry' ),
+			[ $this, 'render_field_ip_source' ],
+			$page,
+			$section,
+			[
+				'key'         => 'ip_source',
+				'group'       => Authentry_Settings::GROUP_SECURITY,
+				'default'     => 'remote_addr',
+				'description' => __( 'How Authentry resolves the visitor IP for rate limiting. Use Cloudflare or a forwarded header only when traffic reaches PHP through a trusted proxy.', 'authentry' ),
+			]
+		);
+
+		add_settings_field(
+			'authentry_trusted_proxies',
+			esc_html__( 'Trusted proxies', 'authentry' ),
+			[ $this, 'render_field_textarea' ],
+			$page,
+			$section,
+			[
+				'key'         => 'trusted_proxies',
+				'group'       => Authentry_Settings::GROUP_SECURITY,
+				'default'     => '',
+				'description' => __( 'One IP or CIDR per line (IPv4 or IPv6). Required when Client IP source is X-Forwarded-For or X-Real-IP. REMOTE_ADDR must match a trusted proxy before those headers are used.', 'authentry' ),
 			]
 		);
 
@@ -1303,6 +1409,157 @@ class Authentry_Admin {
 			esc_textarea( $value )
 		);
 		$this->render_field_help_text( $args );
+	}
+
+	/**
+	 * Render the Client IP source select with detected header values.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  array $args Field arguments.
+	 * @return void
+	 */
+	/**
+	 * Render the user verification select field.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  array $args Field arguments.
+	 * @return void
+	 */
+	public function render_field_user_verification( array $args ): void {
+		$id    = $this->get_field_html_id( $args );
+		$name  = $this->get_field_input_name( $args );
+		$value = (string) $this->get_field_value( $args );
+		$opts  = [
+			'preferred' => __( 'Preferred (default)', 'authentry' ),
+			'required'  => __( 'Required (PIN / biometric)', 'authentry' ),
+		];
+
+		echo '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $name ) . '" class="authentry-input">';
+		foreach ( $opts as $opt_value => $label ) {
+			printf(
+				'<option value="%1$s" %2$s>%3$s</option>',
+				esc_attr( $opt_value ),
+				selected( $value, $opt_value, false ),
+				esc_html( $label )
+			);
+		}
+		echo '</select>';
+		$this->render_field_help_text( $args );
+	}
+
+	public function render_field_ip_source( array $args ): void {
+		$id      = $this->get_field_html_id( $args );
+		$name    = $this->get_field_input_name( $args );
+		$value   = (string) $this->get_field_value( $args );
+		$options = [
+			'remote_addr'     => __( 'REMOTE_ADDR only (default)', 'authentry' ),
+			'cloudflare'      => __( 'Cloudflare CF-Connecting-IP', 'authentry' ),
+			'x_forwarded_for' => __( 'X-Forwarded-For (trusted proxies)', 'authentry' ),
+			'x_real_ip'       => __( 'X-Real-IP (trusted proxies)', 'authentry' ),
+		];
+
+		echo '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $name ) . '" class="authentry-input">';
+		foreach ( $options as $opt_value => $label ) {
+			printf(
+				'<option value="%1$s" %2$s>%3$s</option>',
+				esc_attr( $opt_value ),
+				selected( $value, $opt_value, false ),
+				esc_html( $label )
+			);
+		}
+		echo '</select>';
+
+		$detected = $this->get_detected_ip_headers_summary();
+		if ( '' !== $detected ) {
+			echo '<p class="description"><code>' . esc_html( $detected ) . '</code></p>';
+		}
+
+		$this->render_field_help_text( $args );
+	}
+
+	/**
+	 * Build a short summary of proxy-related request headers for admins.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return string Human-readable detected values.
+	 */
+	private function get_detected_ip_headers_summary(): string {
+		$remote = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '-';
+		$cf     = isset( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ) : '-';
+		$xff    = isset( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) : '-';
+
+		return sprintf(
+			/* translators: 1: REMOTE_ADDR, 2: CF-Connecting-IP, 3: X-Forwarded-For */
+			__( 'REMOTE_ADDR: %1$s, CF-Connecting-IP: %2$s, X-Forwarded-For: %3$s', 'authentry' ),
+			$remote,
+			$cf,
+			$xff
+		);
+	}
+
+	/**
+	 * Dismissible notice when proxy headers are present but ignored.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return void
+	 */
+	public function maybe_show_proxy_ip_notice(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		if ( ! $screen || false === strpos( (string) $screen->id, 'authentry' ) ) {
+			return;
+		}
+
+		if ( get_user_meta( get_current_user_id(), 'authentry_dismiss_proxy_notice', true ) ) {
+			return;
+		}
+
+		$source = authentry_get( 'ip_source', 'remote_addr' );
+		if ( 'remote_addr' !== $source ) {
+			return;
+		}
+
+		$has_proxy_header = ! empty( $_SERVER['HTTP_CF_CONNECTING_IP'] )
+			|| ! empty( $_SERVER['HTTP_X_FORWARDED_FOR'] )
+			|| ! empty( $_SERVER['HTTP_X_REAL_IP'] );
+
+		if ( ! $has_proxy_header ) {
+			return;
+		}
+
+		$advanced_url = admin_url( 'admin.php?page=authentry-advanced' );
+		echo '<div class="notice notice-warning is-dismissible authentry-proxy-notice"><p>';
+		echo esc_html__( 'Your site seems to be behind a proxy/CDN. Set Authentry → Advanced → Client IP source so rate limiting uses the real visitor IP.', 'authentry' );
+		echo ' <a href="' . esc_url( $advanced_url ) . '">' . esc_html__( 'Open Advanced settings', 'authentry' ) . '</a>';
+		echo '</p></div>';
+	}
+
+	/**
+	 * AJAX: dismiss the proxy IP admin notice for the current user.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return void
+	 */
+	public function ajax_dismiss_proxy_notice(): void {
+		check_ajax_referer( 'authentry_dismiss_proxy_notice', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( null, 403 );
+		}
+		update_user_meta( get_current_user_id(), 'authentry_dismiss_proxy_notice', '1' );
+		wp_send_json_success();
 	}
 
 	/**
@@ -1952,6 +2209,41 @@ add_filter( 'authentry_passkey_reminder_profile_url', function( $url, $user_id, 
     return $url;
 }, 10, 3 );
 
+// Extra login policy after a valid passkey assertion (return WP_Error to block).
+add_filter( 'authentry_authenticate_user', function( $user ) {
+    return $user;
+}, 10, 1 );
+
+// Whether passkey login satisfies compatible 2FA plugins.
+add_filter( 'authentry_passkey_satisfies_2fa', function( $satisfies ) {
+    return $satisfies;
+}, 10, 1 );
+
+// Override resolved client IP used for rate limiting.
+add_filter( 'authentry_client_ip', function( $ip ) {
+    return $ip;
+}, 10, 1 );
+
+// Adjust rate-limit max / window: return [ 'max' => int, 'window' => int ].
+add_filter( 'authentry_rate_limit', function( $limits, $bucket ) {
+    return $limits;
+}, 10, 2 );
+
+// Exact-match allowed WebAuthn origins (scheme://host[:port]).
+add_filter( 'authentry_allowed_origins', function( $origins ) {
+    return $origins;
+}, 10, 1 );
+
+// Whether the current user may manage another user's passkeys.
+add_filter( 'authentry_can_manage_user_passkeys', function( $can, $target_user_id, $actor_id ) {
+    return $can;
+}, 10, 3 );
+
+// Gate debug logging from authentry_log().
+add_filter( 'authentry_debug_log', function( $enabled ) {
+    return $enabled;
+}, 10, 1 );
+
 // Render the reminder inside a custom member panel or template.
 do_action( 'authentry_render_passkey_reminder', [
     'context' => 'member-dashboard',
@@ -1989,6 +2281,28 @@ AUTHENTRY_INTEGRATION_AFTER_LOGIN;
 do_action( 'authentry_enqueue_public_assets' );
 AUTHENTRY_INTEGRATION_ENQUEUE;
 
+		// Lifecycle hooks for logging, emails, and custom integrations (1.2.0+).
+		$integration_lifecycle_snippet = <<<'AUTHENTRY_INTEGRATION_LIFECYCLE'
+add_action( 'authentry_passkey_registered', function( $credential_db_id, $user_id, $info ) {
+    // $info: device_name, aaguid, context (profile|signup).
+}, 10, 3 );
+
+add_action( 'authentry_passkey_renamed', function( $credential_db_id, $user_id, $new_name, $actor_id ) {
+}, 10, 4 );
+
+add_action( 'authentry_passkey_deleted', function( $credential_db_id, $user_id, $actor_id ) {
+}, 10, 3 );
+
+add_action( 'authentry_login_success', function( $user, $credential_db_id ) {
+}, 10, 2 );
+
+add_action( 'authentry_login_failed', function( $reason_code, $user_id, $context ) {
+}, 10, 3 );
+
+add_action( 'authentry_rate_limited', function( $bucket, $ip ) {
+}, 10, 2 );
+AUTHENTRY_INTEGRATION_LIFECYCLE;
+
 		?>
 		<div class="authentry-settings-card authentry-integration-tab">
 			<div class="authentry-info-card">
@@ -2016,6 +2330,10 @@ AUTHENTRY_INTEGRATION_ENQUEUE;
 				<h3 class="authentry-integration-subheading"><?php esc_html_e( 'Enqueue public passkey assets', 'authentry' ); ?></h3>
 				<p><?php esc_html_e( 'The plugin registers its stylesheet and script on this hook. The register shortcode may fire it when output is built after the normal enqueue point; you can call it from custom code for the same effect.', 'authentry' ); ?></p>
 				<pre class="authentry-code-block"><?php echo esc_html( $integration_enqueue_snippet ); ?></pre>
+
+				<h3 class="authentry-integration-subheading"><?php esc_html_e( 'Lifecycle events (passkeys and login)', 'authentry' ); ?></h3>
+				<p><?php esc_html_e( 'Hook these actions to log activity, send emails, or sync external systems. Never log challenges, public keys, signatures, session tokens, or full credential IDs.', 'authentry' ); ?></p>
+				<pre class="authentry-code-block"><?php echo esc_html( $integration_lifecycle_snippet ); ?></pre>
 			</div>
 
 			<div class="authentry-info-card">
@@ -2089,19 +2407,25 @@ AUTHENTRY_INTEGRATION_ENQUEUE;
 							<td>GET</td>
 							<td><code>/wp-json/authentry/v1/credentials</code></td>
 							<td><?php esc_html_e( 'Signed-in user', 'authentry' ); ?></td>
-							<td><?php esc_html_e( 'List credentials for the current user', 'authentry' ); ?></td>
+							<td><?php esc_html_e( 'List credentials (optional user_id for admins managing another user)', 'authentry' ); ?></td>
+						</tr>
+						<tr>
+							<td>DELETE</td>
+							<td><code>/wp-json/authentry/v1/credentials</code></td>
+							<td><?php esc_html_e( 'Signed-in user', 'authentry' ); ?></td>
+							<td><?php esc_html_e( 'Delete all credentials for the current user, or for user_id when permitted', 'authentry' ); ?></td>
 						</tr>
 						<tr>
 							<td>DELETE</td>
 							<td><code>/wp-json/authentry/v1/credential/{id}</code></td>
 							<td><?php esc_html_e( 'Signed-in user', 'authentry' ); ?></td>
-							<td><?php esc_html_e( 'Delete one credential by numeric row id', 'authentry' ); ?></td>
+							<td><?php esc_html_e( 'Delete one credential by numeric row id (optional user_id for admins)', 'authentry' ); ?></td>
 						</tr>
 						<tr>
 							<td>POST</td>
 							<td><code>/wp-json/authentry/v1/credential/{id}/rename</code></td>
 							<td><?php esc_html_e( 'Signed-in user', 'authentry' ); ?></td>
-							<td><?php esc_html_e( 'Rename a credential (device_name in JSON body)', 'authentry' ); ?></td>
+							<td><?php esc_html_e( 'Rename a credential (device_name in JSON body; optional user_id for admins)', 'authentry' ); ?></td>
 						</tr>
 					</tbody>
 				</table>

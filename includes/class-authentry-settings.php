@@ -311,6 +311,13 @@ class Authentry_Settings {
 			'max_passkeys'                 => 5,
 			'challenge_expiry'             => 300,
 			'require_password_first'       => '0',
+			'run_authenticate_filter'      => '1',
+			'detailed_login_errors'        => '0',
+			'user_verification'            => 'preferred',
+			'rate_limit_max'               => 10,
+			'rate_limit_window'            => 60,
+			'ip_source'                    => 'remote_addr',
+			'trusted_proxies'              => '',
 			'rp_id'                        => authentry_get_default_rp_id(),
 			'rp_name'                      => get_bloginfo( 'name' ),
 			'remove_data_on_uninstall'     => '0',
@@ -446,14 +453,118 @@ class Authentry_Settings {
 			);
 		}
 
-		$values['max_passkeys']           = max( 1, min( 20, absint( $values['max_passkeys'] ?? 5 ) ) );
-		$values['challenge_expiry']       = max( 60, min( 3600, absint( $values['challenge_expiry'] ?? 300 ) ) );
-		$values['require_password_first'] = self::sanitize_checkbox_value( $values['require_password_first'] ?? '0' );
-		$values['rp_id']                  = sanitize_text_field( (string) ( $values['rp_id'] ?? authentry_get_default_rp_id() ) );
-		$values['rp_name']                = sanitize_text_field( (string) ( $values['rp_name'] ?? get_bloginfo( 'name' ) ) );
+		$values['max_passkeys']             = max( 1, min( 20, absint( $values['max_passkeys'] ?? 5 ) ) );
+		$values['challenge_expiry']         = max( 60, min( 3600, absint( $values['challenge_expiry'] ?? 300 ) ) );
+		$values['require_password_first']   = self::sanitize_checkbox_value( $values['require_password_first'] ?? '0' );
+		$values['run_authenticate_filter']  = self::sanitize_checkbox_value( $values['run_authenticate_filter'] ?? '1' );
+		$values['detailed_login_errors']    = self::sanitize_checkbox_value( $values['detailed_login_errors'] ?? '0' );
+		$values['user_verification']        = self::sanitize_user_verification( (string) ( $values['user_verification'] ?? 'preferred' ) );
+		$values['rate_limit_max']           = max( 3, min( 100, absint( $values['rate_limit_max'] ?? 10 ) ) );
+		$values['rate_limit_window']        = max( 10, min( 3600, absint( $values['rate_limit_window'] ?? 60 ) ) );
+		$values['ip_source']                = self::sanitize_ip_source( (string) ( $values['ip_source'] ?? 'remote_addr' ) );
+		$values['trusted_proxies']          = sanitize_textarea_field( (string) ( $values['trusted_proxies'] ?? '' ) );
+		$values['rp_id']                    = self::sanitize_rp_id(
+			(string) ( $values['rp_id'] ?? authentry_get_default_rp_id() ),
+			(string) ( self::get_group( self::GROUP_SECURITY )['rp_id'] ?? authentry_get_default_rp_id() )
+		);
+		$values['rp_name']                  = sanitize_text_field( (string) ( $values['rp_name'] ?? get_bloginfo( 'name' ) ) );
 		$values['remove_data_on_uninstall'] = self::sanitize_checkbox_value( $values['remove_data_on_uninstall'] ?? '0' );
 
 		return $values;
+	}
+
+	/**
+	 * Validate RP ID: must be the site host or a registrable suffix of it.
+	 *
+	 * On invalid input, keeps the previous value and adds a settings error.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $candidate New RP ID from the form.
+	 * @param  string $previous  Previously stored RP ID.
+	 * @return string            Sanitized RP ID to store.
+	 */
+	private static function sanitize_rp_id( string $candidate, string $previous ): string {
+		$candidate = strtolower( sanitize_text_field( $candidate ) );
+		$previous  = sanitize_text_field( $previous );
+		$site_host = strtolower( authentry_get_default_rp_id() );
+
+		if ( '' === $candidate ) {
+			return $site_host;
+		}
+
+		if ( self::is_valid_rp_id_for_host( $candidate, $site_host ) ) {
+			return $candidate;
+		}
+
+		add_settings_error(
+			'authentry_rp_id',
+			'authentry_rp_id_invalid',
+			__( 'RP ID must be this site\'s host or a registrable suffix of it (for example example.com for shop.example.com).', 'authentry' ),
+			'error'
+		);
+
+		return '' !== $previous ? $previous : $site_host;
+	}
+
+	/**
+	 * Whether an RP ID is the host itself or a trailing registrable suffix.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $rp_id RP ID candidate.
+	 * @param  string $host  Site hostname.
+	 * @return bool
+	 */
+	private static function is_valid_rp_id_for_host( string $rp_id, string $host ): bool {
+		if ( '' === $rp_id || '' === $host ) {
+			return false;
+		}
+
+		if ( $rp_id === $host ) {
+			return true;
+		}
+
+		// A parent domain needs at least one dot ("com" or "test" alone is a public suffix browsers reject).
+		if ( false === strpos( $rp_id, '.' ) ) {
+			return false;
+		}
+
+		// Suffix match: host ends with ".rp_id".
+		$suffix = '.' . $rp_id;
+		$len    = strlen( $suffix );
+		return strlen( $host ) > $len && substr( $host, -$len ) === $suffix;
+	}
+
+	/**
+	 * Sanitize the client IP source setting.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $value Raw value.
+	 * @return string        One of remote_addr|cloudflare|x_forwarded_for|x_real_ip.
+	 */
+	private static function sanitize_ip_source( string $value ): string {
+		$allowed = [ 'remote_addr', 'cloudflare', 'x_forwarded_for', 'x_real_ip' ];
+		$value   = sanitize_key( $value );
+		return in_array( $value, $allowed, true ) ? $value : 'remote_addr';
+	}
+
+	/**
+	 * Sanitize WebAuthn userVerification setting.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $value Raw value.
+	 * @return string        preferred|required.
+	 */
+	private static function sanitize_user_verification( string $value ): string {
+		$value = sanitize_key( $value );
+		return in_array( $value, [ 'preferred', 'required' ], true ) ? $value : 'preferred';
 	}
 
 	/**

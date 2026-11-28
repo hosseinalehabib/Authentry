@@ -100,6 +100,72 @@
 		},
 
 		/**
+		 * Build WebAuthn create() options from a server challenge response.
+		 *
+		 * Falls back to legacy hardcoded values when keys are missing (cached JS / custom integrations).
+		 *
+		 * @since   1.2.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @param   {object} challengeData Server challenge payload.
+		 * @param   {ArrayBuffer} userIdBuffer Encoded user handle.
+		 * @returns {object} PublicKeyCredentialCreationOptions.
+		 */
+		_buildCreateOptions: function ( challengeData, userIdBuffer ) {
+			const excludeCredentials = ( challengeData.excludeCredentials || [] ).map( function ( cred ) {
+				return {
+					id:   Authentry.base64urlToBuffer( cred.id ),
+					type: cred.type || 'public-key',
+				};
+			} );
+
+			const authenticatorSelection = challengeData.authenticatorSelection || {
+				userVerification: 'preferred',
+				residentKey:      'preferred',
+				requireResidentKey: false,
+			};
+
+			return {
+				rp: {
+					id:   challengeData.rp_id,
+					name: challengeData.rp_name,
+				},
+				user: {
+					id:          userIdBuffer,
+					name:        challengeData.user.name,
+					displayName: challengeData.user.displayName,
+				},
+				challenge: Authentry.base64urlToBuffer( challengeData.challenge ),
+				pubKeyCredParams: challengeData.pubKeyCredParams || [
+					{ alg: -7, type: 'public-key' },
+					{ alg: -257, type: 'public-key' },
+				],
+				timeout: challengeData.timeout,
+				attestation: challengeData.attestation || 'none',
+				authenticatorSelection: authenticatorSelection,
+				excludeCredentials: excludeCredentials,
+			};
+		},
+
+		/**
+		 * Append a query parameter to a REST URL (works with pretty and plain permalinks).
+		 *
+		 * Plain permalinks produce `?rest_route=/authentry/v1/...`, so a second `?` would break the route.
+		 *
+		 * @since   1.2.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @param   {string} url   - Base URL.
+		 * @param   {string} key   - Query parameter name.
+		 * @param   {string} value - Query parameter value.
+		 * @returns {string} URL with the parameter appended.
+		 */
+		_withQueryArg: function ( url, key, value ) {
+			const sep = url.indexOf( '?' ) === -1 ? '?' : '&';
+			return url + sep + encodeURIComponent( key ) + '=' + encodeURIComponent( String( value ) );
+		},
+
+		/**
 		 * Perform a JSON fetch request.
 		 *
 		 * @since   1.0.0
@@ -158,30 +224,8 @@
 					btoa( String( challengeData.user.id ) ).replace( /\+/g, '-' ).replace( /\//g, '_' ).replace( /=+$/, '' )
 				);
 
-			// Build PublicKeyCredentialCreationOptions.
-			const createOptions = {
-				rp: {
-					id:   challengeData.rp_id,
-					name: challengeData.rp_name,
-				},
-				user: {
-					id:          userIdBuffer,
-					name:        challengeData.user.name,
-					displayName: challengeData.user.displayName,
-				},
-				challenge:         Authentry.base64urlToBuffer( challengeData.challenge ),
-				pubKeyCredParams:  [
-					{ alg: -7,   type: 'public-key' }, // ES256
-					{ alg: -257, type: 'public-key' }, // RS256
-				],
-				timeout:           challengeData.timeout,
-				attestation:       'none',
-				authenticatorSelection: {
-					userVerification: 'preferred',
-					residentKey:      'preferred',
-				},
-				excludeCredentials: [],
-			};
+			// Build PublicKeyCredentialCreationOptions from server (fallback for older cached JS/integrations).
+			const createOptions = Authentry._buildCreateOptions( challengeData, userIdBuffer );
 
 			// Step 2: Create credential via browser API.
 			let credential;
@@ -191,6 +235,10 @@
 				// Surface a clear message when the user dismisses the device prompt.
 				if ( Authentry._isUserCancellation( err ) ) {
 					throw new Error( Authentry._cancelledMessage() );
+				}
+				if ( err && ( err.name === 'InvalidStateError' || err.code === 11 ) ) {
+					const i18nLocal = ( typeof authentryData !== 'undefined' ) ? authentryData.i18n : {};
+					throw new Error( i18nLocal.alreadyHasPasskey || 'This device already has a passkey for your account.' );
 				}
 				throw new Error( err.message || 'Passkey creation cancelled or failed.' );
 			}
@@ -268,29 +316,7 @@
 					btoa( String( challengeData.user.id ) ).replace( /\+/g, '-' ).replace( /\//g, '_' ).replace( /=+$/, '' )
 				);
 
-			const createOptions = {
-				rp: {
-					id:   challengeData.rp_id,
-					name: challengeData.rp_name,
-				},
-				user: {
-					id:          userIdBuffer,
-					name:        challengeData.user.name,
-					displayName: challengeData.user.displayName,
-				},
-				challenge:         Authentry.base64urlToBuffer( challengeData.challenge ),
-				pubKeyCredParams:  [
-					{ alg: -7,   type: 'public-key' },
-					{ alg: -257, type: 'public-key' },
-				],
-				timeout:           challengeData.timeout,
-				attestation:       'none',
-				authenticatorSelection: {
-					userVerification: 'preferred',
-					residentKey:      'preferred',
-				},
-				excludeCredentials: [],
-			};
+			const createOptions = Authentry._buildCreateOptions( challengeData, userIdBuffer );
 
 			let credential;
 			try {
@@ -299,6 +325,9 @@
 				// Surface a clear message when the user dismisses the device prompt.
 				if ( Authentry._isUserCancellation( err ) ) {
 					throw new Error( Authentry._cancelledMessage() );
+				}
+				if ( err && ( err.name === 'InvalidStateError' || err.code === 11 ) ) {
+					throw new Error( i18n.alreadyHasPasskey || 'This device already has a passkey for your account.' );
 				}
 				throw new Error( err.message || 'Passkey creation cancelled or failed.' );
 			}
@@ -415,11 +444,11 @@
 				};
 			} );
 
-			// Build PublicKeyCredentialRequestOptions.
+			// Build PublicKeyCredentialRequestOptions from server with safe fallbacks.
 			const requestOptions = {
 				challenge:        Authentry.base64urlToBuffer( challengeData.challenge ),
 				timeout:          challengeData.timeout,
-				userVerification: 'preferred',
+				userVerification: challengeData.userVerification || 'preferred',
 				rpId:             challengeData.rp_id,
 			};
 			if ( allowCredentials.length ) {
@@ -837,7 +866,7 @@
 		 * WordPress core {@see wp-admin/js/user-profile.js} disables #user_pass while its row is
 		 * hidden (`display: none`), which leaves the field greyed out and non-interactive after reveal.
 		 *
-		 * @since   1.0.0
+		 * @since   1.1.1
 		 * @author  Hossein <hi@hossein.uk>
 		 *
 		 * @param   {HTMLInputElement|null} passwordInput The login password input, if present.
@@ -1137,7 +1166,15 @@
 				} catch ( err ) {
 					Authentry._setButtonLoading( btn, false );
 					if ( msgWrap ) {
-						Authentry.showMessage( msgWrap, 'error', err.message || ( i18n.error || 'Authentication failed.' ) );
+						let message = err.message || ( i18n.error || 'Authentication failed.' );
+						// Generic anti-enumeration failure: keep server message; hint to clear username when usernameless is on.
+						if ( err.code === 'passkey_login_failed' && usernamelessEnabled ) {
+							const hint = i18n.clearUsernameHint || '';
+							if ( hint && message.indexOf( hint ) === -1 ) {
+								message = message + ' ' + hint;
+							}
+						}
+						Authentry.showMessage( msgWrap, 'error', message );
 					}
 				}
 			} );
@@ -1251,6 +1288,9 @@
 			const i18n    = ( typeof authentryData !== 'undefined' ) ? authentryData.i18n : {};
 			const msgEl   = document.getElementById( 'authentry-profile-message' );
 			const apiUrl  = ( typeof authentryData !== 'undefined' ) ? authentryData.apiUrl : '/wp-json/authentry/v1';
+			const currentUserId = ( typeof authentryData !== 'undefined' ) ? parseInt( authentryData.currentUserId || 0, 10 ) : 0;
+			const profileUserId = parseInt( section.getAttribute( 'data-user-id' ) || '0', 10 );
+			const manageUserId  = ( profileUserId > 0 && profileUserId !== currentUserId ) ? profileUserId : 0;
 
 			// Check WebAuthn support.
 			Authentry.isSupported().then( function ( supported ) {
@@ -1266,6 +1306,28 @@
 					}
 				}
 			} );
+
+			// Admin: remove all passkeys for another user.
+			const removeAllBtn = document.getElementById( 'authentry-remove-all-passkeys' );
+			if ( removeAllBtn ) {
+				removeAllBtn.addEventListener( 'click', function () {
+					if ( ! window.confirm( i18n.confirmRemoveAll || 'Remove all passkeys for this user? This cannot be undone.' ) ) {
+						return;
+					}
+					removeAllBtn.disabled = true;
+					Authentry.deleteAllCredentials( manageUserId || profileUserId ).then( function () {
+						const table = document.getElementById( 'authentry-credentials-table' );
+						if ( table && table.parentNode ) {
+							table.parentNode.removeChild( table );
+						}
+						if ( msgEl ) Authentry.showMessage( msgEl, 'success', i18n.removeAllSuccess || 'All passkeys removed.' );
+						removeAllBtn.classList.add( 'authentry-is-hidden' );
+					} ).catch( function ( err ) {
+						removeAllBtn.disabled = false;
+						if ( msgEl ) Authentry.showMessage( msgEl, 'error', err.message );
+					} );
+				} );
+			}
 
 			// Attach rename handlers.
 			section.querySelectorAll( '.authentry-rename-btn' ).forEach( function ( btn ) {
@@ -1287,7 +1349,7 @@
 						btn.textContent = i18n.loading || 'Saving…';
 						btn.disabled    = true;
 
-						Authentry.renameCredential( id, newName ).then( function ( result ) {
+						Authentry.renameCredential( id, newName, manageUserId ).then( function ( result ) {
 							display.textContent = result.device_name;
 							input.value         = result.device_name;
 							display.classList.remove( 'authentry-is-hidden' );
@@ -1325,7 +1387,7 @@
 
 					btn.disabled = true;
 
-					Authentry.deleteCredential( id ).then( function () {
+					Authentry.deleteCredential( id, manageUserId ).then( function () {
 						const row = document.getElementById( 'authentry-row-' + id );
 						if ( row ) {
 							row.style.transition = 'opacity 0.3s';
@@ -1378,11 +1440,15 @@
 		 * @param   {string|number} credentialId - The DB row ID of the credential.
 		 * @returns {Promise<object>} Server response.
 		 */
-		deleteCredential: async function ( credentialId ) {
+		deleteCredential: async function ( credentialId, userId ) {
 			const apiUrl = ( typeof authentryData !== 'undefined' ) ? authentryData.apiUrl : '/wp-json/authentry/v1';
 			const nonce  = ( typeof authentryData !== 'undefined' ) ? authentryData.nonce : '';
+			let url = apiUrl + '/credential/' + encodeURIComponent( credentialId );
+			if ( userId ) {
+				url = Authentry._withQueryArg( url, 'user_id', userId );
+			}
 
-			const response = await fetch( apiUrl + '/credential/' + encodeURIComponent( credentialId ), {
+			const response = await fetch( url, {
 				method:      'DELETE',
 				headers:     { 'X-WP-Nonce': nonce, 'Content-Type': 'application/json' },
 				credentials: 'same-origin',
@@ -1403,16 +1469,48 @@
 		 *
 		 * @param   {string|number} credentialId - The DB row ID of the credential.
 		 * @param   {string}        newName       - The new device name.
+		 * @param   {number}        [userId]      - Optional other user ID when an admin manages a profile.
 		 * @returns {Promise<object>} Server response with updated device_name.
 		 */
-		renameCredential: async function ( credentialId, newName ) {
+		renameCredential: async function ( credentialId, newName, userId ) {
 			const apiUrl = ( typeof authentryData !== 'undefined' ) ? authentryData.apiUrl : '/wp-json/authentry/v1';
+			const body   = { device_name: newName };
+			if ( userId ) {
+				body.user_id = userId;
+			}
 
 			return await Authentry.apiFetch(
 				apiUrl + '/credential/' + encodeURIComponent( credentialId ) + '/rename',
 				'POST',
-				{ device_name: newName }
+				body
 			);
+		},
+
+		/**
+		 * Delete all passkeys for a user (admin managing another profile).
+		 *
+		 * @since   1.2.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @param   {number} userId Target user ID.
+		 * @returns {Promise<object>}
+		 */
+		deleteAllCredentials: async function ( userId ) {
+			const apiUrl = ( typeof authentryData !== 'undefined' ) ? authentryData.apiUrl : '/wp-json/authentry/v1';
+			const nonce  = ( typeof authentryData !== 'undefined' ) ? authentryData.nonce : '';
+			const url    = Authentry._withQueryArg( apiUrl + '/credentials', 'user_id', userId );
+
+			const response = await fetch( url, {
+				method:      'DELETE',
+				headers:     { 'X-WP-Nonce': nonce, 'Content-Type': 'application/json' },
+				credentials: 'same-origin',
+			} );
+
+			const data = await response.json();
+			if ( ! response.ok ) {
+				throw new Error( data.message || 'Delete failed.' );
+			}
+			return data;
 		},
 	};
 

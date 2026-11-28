@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Authentry\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-06-05 12:44+0000\n"
+"POT-Creation-Date: 2026-11-28 13:01+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -45,9 +45,6 @@ msgstr ""
 msgid "Are you sure you want to delete this passkey?"
 msgstr ""
 
-msgid "Attested credential data flag is not set."
-msgstr ""
-
 msgid "authData too short."
 msgstr ""
 
@@ -61,9 +58,6 @@ msgid "Authenticating…"
 msgstr ""
 
 msgid "Authentication failed. Please try again."
-msgstr ""
-
-msgid "Authentication rejected: possible cloned authenticator detected."
 msgstr ""
 
 msgid "Authentry"
@@ -102,6 +96,9 @@ msgstr ""
 msgid "clear the username field and sign in with your passkey only"
 msgstr ""
 
+msgid "Client IP source"
+msgstr ""
+
 msgid "Community and support"
 msgstr ""
 
@@ -117,10 +114,16 @@ msgstr ""
 msgid "Default (filled)"
 msgstr ""
 
+msgid "Detailed login error messages"
+msgstr ""
+
 msgid "Device Name"
 msgstr ""
 
 msgid "Device name"
+msgstr ""
+
+msgid "Device name is required."
 msgstr ""
 
 msgid "Enable"
@@ -129,7 +132,13 @@ msgstr ""
 msgid "Enjoying Authentry? ⭐"
 msgstr ""
 
+msgid "Failed to save passkey."
+msgstr ""
+
 msgid "Fires when do_action( 'authentry_render_button' ) runs in a theme template."
+msgstr ""
+
+msgid "Fixed window length for rate limiting. Counters reset when the window rolls over."
 msgstr ""
 
 msgid "For sign-in and register shortcodes, style may be default, outline, or ghost (same as Appearance)."
@@ -144,10 +153,19 @@ msgstr ""
 msgid "Ghost"
 msgstr ""
 
+msgid "Hook these actions to log activity, send emails, or sync external systems. Never log challenges, public keys, signatures, session tokens, or full credential IDs."
+msgstr ""
+
+msgid "How Authentry resolves the visitor IP for rate limiting. Use Cloudflare or a forwarded header only when traffic reaches PHP through a trusted proxy."
+msgstr ""
+
 msgid "How long a WebAuthn challenge remains valid on the server. Shorter values are stricter; longer values tolerate slow networks but widen the window for replay if a challenge leaked."
 msgstr ""
 
 msgid "Human-readable site name shown in the browser or OS passkey picker; defaults to your site title."
+msgstr ""
+
+msgid "If you already registered a passkey, clear the username field and sign in with your passkey only."
 msgstr ""
 
 msgid "If you need setup help, have a question, or run into an issue, open a support thread on WordPress.org. I am happy to help you. 😊"
@@ -165,13 +183,13 @@ msgstr ""
 msgid "Invalid clientDataJSON encoding."
 msgstr ""
 
+msgid "Invalid credential format."
+msgstr ""
+
 msgid "Invalid credential type."
 msgstr ""
 
 msgid "Invalid public key data."
-msgstr ""
-
-msgid "Invalid signature encoding."
 msgstr ""
 
 msgid "Invalid user."
@@ -193,6 +211,9 @@ msgid "Main accent color for the passkey button and related UI; must be a valid 
 msgstr ""
 
 msgid "Manage passkeys (logged-in users)"
+msgstr ""
+
+msgid "Maximum requests per client IP in each rate-limit window, per endpoint bucket (challenge, verify, register)."
 msgstr ""
 
 msgid "Max passkeys per user"
@@ -217,6 +238,9 @@ msgid "No passkey is registered for \"%s\". Sign in with your password or use th
 msgstr ""
 
 msgid "No passkeys registered yet."
+msgstr ""
+
+msgid "One IP or CIDR per line (IPv4 or IPv6). Required when Client IP source is X-Forwarded-For or X-Real-IP. REMOTE_ADDR must match a trusted proxy before those headers are used."
 msgstr ""
 
 msgid "Only users whose role is checked here may register new passkeys from their profile or registration flows. Leave roles unchecked to block passkey enrollment for that role. When WooCommerce is active, Customer and Shop manager are allowed by default until you save different choices here."
@@ -246,6 +270,9 @@ msgstr ""
 msgid "Passkey credential (internal)"
 msgstr ""
 
+msgid "Passkey name cannot be empty."
+msgstr ""
+
 msgid "Passkey not found."
 msgstr ""
 
@@ -253,9 +280,6 @@ msgid "Passkey not found. It may have been removed."
 msgstr ""
 
 msgid "Passkey registered successfully!"
-msgstr ""
-
-msgid "Passkey registration failed. Please try again."
 msgstr ""
 
 msgid "Passkey registration is not enabled for your account."
@@ -270,7 +294,10 @@ msgstr ""
 msgid "Passkeys (Passwordless Login)"
 msgstr ""
 
-msgid "Passkey signup is unavailable while password login is required before the first passkey."
+msgid "Passkeys can only be added by the user on their own device."
+msgstr ""
+
+msgid "Passkey signup from the registration form is disabled."
 msgstr ""
 
 msgid "Passkey status helpers"
@@ -282,6 +309,12 @@ msgstr ""
 msgid "Please enter your username or email first."
 msgstr ""
 
+msgid "Preferred (default)"
+msgstr ""
+
+msgid "Preferred accepts a touch-only security key. Required demands a PIN, fingerprint, or face check on the device."
+msgstr ""
+
 msgid "Primary color"
 msgstr ""
 
@@ -291,7 +324,22 @@ msgstr ""
 msgid "Public"
 msgstr ""
 
+msgid "Rate limit max requests"
+msgstr ""
+
+msgid "Rate limit window (seconds)"
+msgstr ""
+
+msgid "REMOTE_ADDR: %1$s, CF-Connecting-IP: %2$s, X-Forwarded-For: %3$s"
+msgstr ""
+
+msgid "REMOTE_ADDR only (default)"
+msgstr ""
+
 msgid "Remove all data on uninstall"
+msgstr ""
+
+msgid "Remove all passkeys for this user? This cannot be undone."
 msgstr ""
 
 msgid "Rename"
@@ -306,10 +354,16 @@ msgstr ""
 msgid "Require password login before first passkey setup"
 msgstr ""
 
+msgid "Respect lockouts and account approval from other plugins"
+msgstr ""
+
 msgid "REST API Endpoints"
 msgstr ""
 
 msgid "RP ID hash mismatch."
+msgstr ""
+
+msgid "RP ID must be this site's host or a registrable suffix of it (for example example.com for shop.example.com)."
 msgstr ""
 
 msgid "RP ID override"
@@ -393,6 +447,12 @@ msgstr ""
 msgid "Sign-in button text"
 msgstr ""
 
+msgid "Sign-in is not allowed for this account."
+msgstr ""
+
+msgid "Signature verification failed."
+msgstr ""
+
 msgid "Signed-in user"
 msgstr ""
 
@@ -402,22 +462,34 @@ msgstr ""
 msgid "Stored challenge is empty."
 msgstr ""
 
+msgid "Stored public key is malformed."
+msgstr ""
+
 msgid "The plugin registers its stylesheet and script on this hook. The register shortcode may fire it when output is built after the normal enqueue point; you can call it from custom code for the same effect."
+msgstr ""
+
+msgid "this account"
 msgstr ""
 
 msgid "This passkey does not match \"%s\". Use the username or email for the account that owns this passkey."
 msgstr ""
 
+msgid "This passkey is already registered."
+msgstr ""
+
 msgid "This passkey is not registered for \"%s\". Check the username or email and try again."
+msgstr ""
+
+msgid "This sign-in requires a PIN, fingerprint or face check on your device."
 msgstr ""
 
 msgid "Too many requests. Please wait a moment and try again."
 msgstr ""
 
-msgid "Unable to sign in with a passkey for those credentials. Try another sign-in method or contact the site administrator."
+msgid "Trusted proxies"
 msgstr ""
 
-msgid "Unsupported signing algorithm."
+msgid "Unable to sign in with a passkey for those credentials. Try another sign-in method or contact the site administrator."
 msgstr ""
 
 msgid "Upper limit of credentials each user can store; helps prevent clutter and reduces impact if an account is misused."
@@ -429,10 +501,22 @@ msgstr ""
 msgid "Username or email is required."
 msgstr ""
 
+msgid "User not found."
+msgstr ""
+
+msgid "User verification"
+msgstr ""
+
 msgid "Visual style: solid default button, outlined, or minimal “ghost” appearance."
 msgstr ""
 
 msgid "WebAuthn Relying Party ID: normally your registrable domain (e.g. example.com). Change only if you understand passkey scoping and HTTPS requirements."
+msgstr ""
+
+msgid "X-Forwarded-For (trusted proxies)"
+msgstr ""
+
+msgid "You are not allowed to manage this user's passkeys."
 msgstr ""
 
 msgid "You do not have sufficient permissions to access this page."
@@ -456,12 +540,12 @@ msgstr ""
 msgid "You must be logged in to register a passkey."
 msgstr ""
 
-msgid "Your account role is not permitted to register passkeys."
-msgstr ""
-
 msgid "Your browser does not support passkeys (WebAuthn). Please use a modern browser such as Chrome, Firefox, Safari, or Edge to manage passkeys."
 msgstr ""
 
 msgid "Your browser does not support passkeys (WebAuthn). Please use a modern browser to register a passkey."
+msgstr ""
+
+msgid "Your site seems to be behind a proxy/CDN. Set Authentry → Advanced → Client IP source so rate limiting uses the real visitor IP."
 msgstr ""
 

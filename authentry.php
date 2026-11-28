@@ -3,7 +3,7 @@
  * Plugin Name:       Authentry
  * Plugin URI:        https://hossein.uk/#projects
  * Description:       Passwordless Login for WordPress. Fast, secure, and modern biometric login with fingerprint, Face ID, Touch ID, Windows Hello, and hardware security keys via WebAuthn.
- * Version:           1.1.1
+ * Version:           1.2.0
  * Author:            Hossein
  * Author URI:        https://hossein.uk
  * License:           GPL-2.0+
@@ -11,17 +11,53 @@
  * Domain Path:       /languages
  * Requires at least: 6.0
  * Requires PHP:      7.4
- * Tested up to:      7.0
+ * Tested up to:      7.1
  */
 
 defined( 'ABSPATH' ) || exit;
 
 // Plugin version and path constants.
-define( 'AUTHENTRY_VERSION', '1.1.1' );
+define( 'AUTHENTRY_VERSION', '1.2.0' );
 define( 'AUTHENTRY_PLUGIN_FILE', __FILE__ );
 define( 'AUTHENTRY_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'AUTHENTRY_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'AUTHENTRY_PLUGIN_BASENAME', plugin_basename( __FILE__ ) );
+
+/**
+ * Write a debug log line when WP_DEBUG logging is enabled.
+ *
+ * Never pass challenges, public keys, signatures, session tokens, or full
+ * credential IDs in $context. Gated by {@see 'authentry_debug_log'}.
+ *
+ * @since  1.2.0
+ * @author Hossein <hi@hossein.uk>
+ *
+ * @param  string               $message Human-readable message (no secrets).
+ * @param  array<string, mixed> $context Optional structured context (JSON-encoded).
+ * @return void
+ */
+function authentry_log( string $message, array $context = [] ): void {
+	/**
+	 * Filter whether Authentry writes debug log lines.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param bool $enabled Default: WP_DEBUG && WP_DEBUG_LOG.
+	 */
+	$enabled = (bool) apply_filters(
+		'authentry_debug_log',
+		defined( 'WP_DEBUG' ) && WP_DEBUG && defined( 'WP_DEBUG_LOG' ) && WP_DEBUG_LOG
+	);
+
+	if ( ! $enabled ) {
+		return;
+	}
+
+	$suffix = ! empty( $context ) ? ' ' . wp_json_encode( $context ) : '';
+
+	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional gated debug helper.
+	error_log( '[Authentry] ' . $message . $suffix );
+}
 
 /**
  * Darken a 6-digit hex colour for hover / pressed states.
@@ -545,13 +581,14 @@ spl_autoload_register( 'authentry_autoloader' );
  * @since  1.0.0
  * @author Hossein <hi@hossein.uk>
  *
+ * @param  bool $network_wide Whether the plugin is network-activated.
  * @return void
  */
-function authentry_activate(): void {
-    require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-settings.php';
-    require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-installer.php';
-    $installer = new Authentry_Installer();
-    $installer->activate();
+function authentry_activate( $network_wide = false ): void {
+	require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-settings.php';
+	require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-installer.php';
+	$installer = new Authentry_Installer();
+	$installer->activate( (bool) $network_wide );
 }
 register_activation_hook( __FILE__, 'authentry_activate' );
 
@@ -564,11 +601,41 @@ register_activation_hook( __FILE__, 'authentry_activate' );
  * @return void
  */
 function authentry_deactivate(): void {
-    require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-installer.php';
-    $installer = new Authentry_Installer();
-    $installer->deactivate();
+	require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-installer.php';
+	$installer = new Authentry_Installer();
+	$installer->deactivate();
 }
 register_deactivation_hook( __FILE__, 'authentry_deactivate' );
+
+/**
+ * Run pending DB migrations early on every request (cheap no-op when current).
+ *
+ * @since  1.2.0
+ * @author Hossein <hi@hossein.uk>
+ *
+ * @return void
+ */
+function authentry_maybe_upgrade(): void {
+	require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-installer.php';
+	Authentry_Installer::maybe_upgrade();
+}
+add_action( 'plugins_loaded', 'authentry_maybe_upgrade', 5 );
+
+/**
+ * Create Authentry tables when a new multisite blog is initialized.
+ *
+ * @since  1.2.0
+ * @author Hossein <hi@hossein.uk>
+ *
+ * @param  \WP_Site $new_site Newly created site.
+ * @return void
+ */
+function authentry_on_initialize_site( $new_site ): void {
+	require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-settings.php';
+	require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-installer.php';
+	Authentry_Installer::on_initialize_site( $new_site );
+}
+add_action( 'wp_initialize_site', 'authentry_on_initialize_site', 10, 1 );
 
 /**
  * Bootstrap the plugin on init (after translations may load).
@@ -585,56 +652,60 @@ function authentry_init(): void {
     require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-settings.php';
 
     // Load all class files explicitly (autoloader covers most, but let's be safe).
-    $includes = [
-        'class-authentry-installer.php',
-        'class-authentry-cbor.php',
-        'class-authentry-crypto.php',
-        'class-authentry-auth.php',
-        'class-authentry-api.php',
-        'class-authentry-admin.php',
-        'class-authentry-profile.php',
-        'class-authentry-login.php',
-        'class-authentry-register.php',
-        'class-authentry-woocommerce.php',
-        'class-authentry-shortcode.php',
-        'class-authentry-passkey-reminder.php',
-        'class-authentry.php',
-    ];
+	$includes = [
+		'class-authentry-installer.php',
+		'class-authentry-cbor.php',
+		'class-authentry-crypto.php',
+		'class-authentry-auth.php',
+		'class-authentry-api.php',
+		'class-authentry-admin.php',
+		'class-authentry-profile.php',
+		'class-authentry-login.php',
+		'class-authentry-register.php',
+		'class-authentry-woocommerce.php',
+		'class-authentry-shortcode.php',
+		'class-authentry-passkey-reminder.php',
+		'class-authentry-compat.php',
+		'class-authentry-rate-limiter.php',
+		'class-authentry.php',
+	];
 
-    foreach ( $includes as $file ) {
-        $path = AUTHENTRY_PLUGIN_DIR . 'includes/' . $file;
-        if ( file_exists( $path ) ) {
-            require_once $path;
-        }
-    }
+	foreach ( $includes as $file ) {
+		$path = AUTHENTRY_PLUGIN_DIR . 'includes/' . $file;
+		if ( file_exists( $path ) ) {
+			require_once $path;
+		}
+	}
 
-    // Wire dependencies.
-    $cbor   = new Authentry_CBOR();
-    $crypto = new Authentry_Crypto();
-    $auth   = new Authentry_Auth( $cbor, $crypto );
-    $api    = new Authentry_API( $auth );
-    $admin       = new Authentry_Admin();
-    $profile     = new Authentry_Profile( $auth );
-    $login       = new Authentry_Login();
-    $register    = new Authentry_Register( $auth );
-    $woocommerce = new Authentry_WooCommerce( $register );
-    $shortcode   = new Authentry_Shortcode( $auth );
-    $reminder    = new Authentry_Passkey_Reminder();
+	// Wire dependencies.
+	$cbor        = new Authentry_CBOR();
+	$crypto      = new Authentry_Crypto();
+	$auth        = new Authentry_Auth( $cbor, $crypto );
+	$api         = new Authentry_API( $auth );
+	$admin       = new Authentry_Admin();
+	$profile     = new Authentry_Profile( $auth );
+	$login       = new Authentry_Login();
+	$register    = new Authentry_Register( $auth );
+	$woocommerce = new Authentry_WooCommerce( $register );
+	$shortcode   = new Authentry_Shortcode( $auth );
+	$reminder    = new Authentry_Passkey_Reminder();
+	$compat      = new Authentry_Compat();
 
-    // Bootstrap core.
-    $plugin = new Authentry(
-        $auth,
-        $api,
-        $admin,
-        $profile,
-        $login,
-        $register,
-        $woocommerce,
-        $shortcode,
-        $reminder
-    );
+	// Bootstrap core.
+	$plugin = new Authentry(
+		$auth,
+		$api,
+		$admin,
+		$profile,
+		$login,
+		$register,
+		$woocommerce,
+		$shortcode,
+		$reminder,
+		$compat
+	);
 
-    $plugin->run();
+	$plugin->run();
 }
 add_action( 'init', 'authentry_load_textdomain', 0 );
 add_action( 'init', 'authentry_init', 1 );

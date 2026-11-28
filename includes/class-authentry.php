@@ -85,6 +85,14 @@ class Authentry {
 	private Authentry_Passkey_Reminder $reminder;
 
 	/**
+	 * Third-party login / 2FA compatibility component.
+	 *
+	 * @since 1.2.0
+	 * @var   Authentry_Compat
+	 */
+	private Authentry_Compat $compat;
+
+	/**
 	 * WebAuthn auth handler (password-first policy tracking).
 	 *
 	 * @since 1.0.0
@@ -98,15 +106,16 @@ class Authentry {
 	 * @since  1.0.0
 	 * @author Hossein <hi@hossein.uk>
 	 *
-	 * @param  Authentry_Auth        $auth        WebAuthn handler.
-	 * @param  Authentry_API         $api         REST API component.
-	 * @param  Authentry_Admin       $admin       Admin settings component.
-	 * @param  Authentry_Profile     $profile     User profile component.
-	 * @param  Authentry_Login       $login       Login form component.
-	 * @param  Authentry_Register    $register    Register form component.
-	 * @param  Authentry_WooCommerce $woocommerce WooCommerce integration.
+	 * @param  Authentry_Auth             $auth        WebAuthn handler.
+	 * @param  Authentry_API              $api         REST API component.
+	 * @param  Authentry_Admin            $admin       Admin settings component.
+	 * @param  Authentry_Profile          $profile     User profile component.
+	 * @param  Authentry_Login            $login       Login form component.
+	 * @param  Authentry_Register         $register    Register form component.
+	 * @param  Authentry_WooCommerce      $woocommerce WooCommerce integration.
 	 * @param  Authentry_Shortcode        $shortcode   Shortcode component.
 	 * @param  Authentry_Passkey_Reminder $reminder    Passkey reminder component.
+	 * @param  Authentry_Compat           $compat      Third-party compatibility component.
 	 */
 	public function __construct(
 		Authentry_Auth $auth,
@@ -117,7 +126,8 @@ class Authentry {
 		Authentry_Register $register,
 		Authentry_WooCommerce $woocommerce,
 		Authentry_Shortcode $shortcode,
-		Authentry_Passkey_Reminder $reminder
+		Authentry_Passkey_Reminder $reminder,
+		Authentry_Compat $compat
 	) {
 		$this->auth         = $auth;
 		$this->api          = $api;
@@ -128,6 +138,7 @@ class Authentry {
 		$this->woocommerce  = $woocommerce;
 		$this->shortcode    = $shortcode;
 		$this->reminder     = $reminder;
+		$this->compat       = $compat;
 	}
 
 	/**
@@ -147,6 +158,7 @@ class Authentry {
 		$this->woocommerce->register_hooks();
 		$this->shortcode->register_hooks();
 		$this->reminder->register_hooks();
+		$this->compat->register_hooks();
 
 		// Allow shortcodes and other code to load passkey JS/CSS when output runs after the main enqueue hook.
 		add_action( 'authentry_enqueue_public_assets', [ $this, 'enqueue_public_assets' ] );
@@ -347,6 +359,7 @@ class Authentry {
 		$localized = [
 			'apiUrl'       => esc_url( rest_url( 'authentry/v1' ) ),
 			'nonce'        => wp_create_nonce( 'wp_rest' ),
+			'currentUserId'=> (int) get_current_user_id(),
 			'redirectUrl'  => esc_url( authentry_safe_redirect_url( (string) authentry_get( 'redirect_url', home_url( '/' ) ) ) ),
 			'enableUsernamelessLogin' => '1' === authentry_get( 'enable_usernameless_login', '1' ),
 			'buttonText'   => authentry_get_button_text(),
@@ -384,6 +397,10 @@ class Authentry {
 				'signupPasskeyReady' => esc_html__( 'Passkey ready. Submit the form to finish creating your account.', 'authentry' ),
 				'usePasswordInstead' => esc_html__( 'Use password instead', 'authentry' ),
 				'usePasskeyInstead'  => esc_html__( 'Use passkey instead', 'authentry' ),
+				'clearUsernameHint'  => esc_html__( 'If you already registered a passkey, clear the username field and sign in with your passkey only.', 'authentry' ),
+				'alreadyHasPasskey'  => esc_html__( 'This device already has a passkey for your account.', 'authentry' ),
+				'confirmRemoveAll'   => esc_html__( 'Remove all passkeys for this user? This cannot be undone.', 'authentry' ),
+				'removeAllSuccess'   => esc_html__( 'All passkeys removed.', 'authentry' ),
 			],
 		];
 

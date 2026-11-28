@@ -56,6 +56,7 @@ class Authentry_API {
 	 */
 	public function register_hooks(): void {
 		add_action( 'rest_api_init', [ $this, 'register_routes' ] );
+		add_filter( 'rest_post_dispatch', [ $this, 'maybe_add_retry_after_header' ], 10, 3 );
 	}
 
 	/**
@@ -191,6 +192,11 @@ class Authentry_API {
 						'sanitize_callback' => 'absint',
 						'minimum'           => 1,
 					],
+					'user_id' => [
+						'required'          => false,
+						'type'              => 'integer',
+						'sanitize_callback' => 'absint',
+					],
 				],
 			]
 		);
@@ -215,18 +221,45 @@ class Authentry_API {
 						'type'              => 'string',
 						'sanitize_callback' => 'sanitize_text_field',
 					],
+					'user_id'     => [
+						'required'          => false,
+						'type'              => 'integer',
+						'sanitize_callback' => 'absint',
+					],
 				],
 			]
 		);
 
-		// List credentials.
+		// List credentials (optional user_id for admins managing another profile).
 		register_rest_route(
 			self::NAMESPACE,
 			'/credentials',
 			[
-				'methods'             => \WP_REST_Server::READABLE,
-				'callback'            => [ $this, 'handle_list_credentials' ],
-				'permission_callback' => [ $this, 'require_logged_in' ],
+				[
+					'methods'             => \WP_REST_Server::READABLE,
+					'callback'            => [ $this, 'handle_list_credentials' ],
+					'permission_callback' => [ $this, 'require_logged_in' ],
+					'args'                => [
+						'user_id' => [
+							'required'          => false,
+							'type'              => 'integer',
+							'sanitize_callback' => 'absint',
+						],
+					],
+				],
+				[
+					'methods'             => \WP_REST_Server::DELETABLE,
+					'callback'            => [ $this, 'handle_delete_all_credentials' ],
+					'permission_callback' => [ $this, 'require_logged_in' ],
+					'args'                => [
+						'user_id' => [
+							'required'          => true,
+							'type'              => 'integer',
+							'sanitize_callback' => 'absint',
+							'minimum'           => 1,
+						],
+					],
+				],
 			]
 		);
 	}
@@ -273,14 +306,9 @@ class Authentry_API {
 			return $nonce_check;
 		}
 
-		// Rate limiting.
-		$ip = $this->auth->get_client_ip();
-		if ( ! $this->auth->check_rate_limit( $ip ) ) {
-			return new \WP_Error(
-				'rate_limit_exceeded',
-				__( 'Too many requests. Please wait a moment and try again.', 'authentry' ),
-				[ 'status' => 429 ]
-			);
+		$rate = $this->enforce_bucket( 'register' );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
 		}
 
 		$user_id = get_current_user_id();
@@ -343,14 +371,9 @@ class Authentry_API {
 			);
 		}
 
-		// Shared IP-based throttling with login / registration endpoints.
-		$ip = $this->auth->get_client_ip();
-		if ( ! $this->auth->check_rate_limit( $ip ) ) {
-			return new \WP_Error(
-				'rate_limit_exceeded',
-				__( 'Too many requests. Please wait a moment and try again.', 'authentry' ),
-				[ 'status' => 429 ]
-			);
+		$rate = $this->enforce_bucket( 'register' );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
 		}
 
 		$login_raw   = (string) $request->get_param( 'provisional_login' );
@@ -375,6 +398,11 @@ class Authentry_API {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public function handle_register_verify( \WP_REST_Request $request ) {
+		$rate = $this->enforce_bucket( 'register' );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
+		}
+
 		// Verify nonce.
 		$nonce_check = $this->verify_nonce_required( $request );
 		if ( is_wp_error( $nonce_check ) ) {
@@ -426,14 +454,9 @@ class Authentry_API {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public function handle_auth_challenge( \WP_REST_Request $request ) {
-		// Rate limiting.
-		$ip = $this->auth->get_client_ip();
-		if ( ! $this->auth->check_rate_limit( $ip ) ) {
-			return new \WP_Error(
-				'rate_limit_exceeded',
-				__( 'Too many requests. Please wait a moment and try again.', 'authentry' ),
-				[ 'status' => 429 ]
-			);
+		$rate = $this->enforce_bucket( 'auth_challenge' );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
 		}
 
 		$username_or_email = sanitize_text_field( $request->get_param( 'username_or_email' ) );
@@ -466,6 +489,11 @@ class Authentry_API {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public function handle_auth_verify( \WP_REST_Request $request ) {
+		$rate = $this->enforce_bucket( 'auth_verify' );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
+		}
+
 		// Verify nonce.
 		$nonce_check = $this->verify_nonce( $request );
 		if ( is_wp_error( $nonce_check ) ) {
@@ -511,6 +539,11 @@ class Authentry_API {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public function handle_delete_credential( \WP_REST_Request $request ) {
+		$rate = $this->enforce_bucket( 'manage', 3 );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
+		}
+
 		// Verify nonce.
 		$nonce_check = $this->verify_nonce_required( $request );
 		if ( is_wp_error( $nonce_check ) ) {
@@ -518,7 +551,10 @@ class Authentry_API {
 		}
 
 		$credential_id = absint( $request->get_param( 'id' ) );
-		$user_id       = get_current_user_id();
+		$user_id       = $this->resolve_manage_user_id( $request );
+		if ( is_wp_error( $user_id ) ) {
+			return $user_id;
+		}
 
 		$result = $this->auth->delete_credential( $credential_id, $user_id );
 
@@ -539,6 +575,11 @@ class Authentry_API {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public function handle_rename_credential( \WP_REST_Request $request ) {
+		$rate = $this->enforce_bucket( 'manage', 3 );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
+		}
+
 		// Verify nonce.
 		$nonce_check = $this->verify_nonce_required( $request );
 		if ( is_wp_error( $nonce_check ) ) {
@@ -546,8 +587,11 @@ class Authentry_API {
 		}
 
 		$credential_id = absint( $request->get_param( 'id' ) );
-		$user_id       = get_current_user_id();
-		$device_name   = sanitize_text_field( $request->get_param( 'device_name' ) );
+		$user_id       = $this->resolve_manage_user_id( $request );
+		if ( is_wp_error( $user_id ) ) {
+			return $user_id;
+		}
+		$device_name = sanitize_text_field( $request->get_param( 'device_name' ) );
 
 		if ( empty( $device_name ) ) {
 			return new \WP_Error(
@@ -582,7 +626,16 @@ class Authentry_API {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public function handle_list_credentials( \WP_REST_Request $request ) {
-		$user_id     = get_current_user_id();
+		$rate = $this->enforce_bucket( 'manage', 3 );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
+		}
+
+		$user_id = $this->resolve_manage_user_id( $request );
+		if ( is_wp_error( $user_id ) ) {
+			return $user_id;
+		}
+
 		$credentials = $this->auth->get_user_credentials( $user_id );
 		$max         = (int) authentry_get( 'max_passkeys', 5 );
 
@@ -674,13 +727,174 @@ class Authentry_API {
 	}
 
 	/**
-	 * Convert a WP_Error to a WP_REST_Response with an appropriate HTTP status code.
+	 * Resolve the user ID for credential management, enforcing capability checks.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_REST_Request $request REST request (may include user_id).
+	 * @return int|\WP_Error             Target user ID or error.
+	 */
+	private function resolve_manage_user_id( \WP_REST_Request $request ) {
+		$current = get_current_user_id();
+		$param   = absint( $request->get_param( 'user_id' ) );
+
+		if ( $param <= 0 || $param === $current ) {
+			return $current;
+		}
+
+		if ( ! current_user_can( 'edit_user', $param ) ) {
+			return new \WP_Error(
+				'forbidden',
+				__( 'You are not allowed to manage this user\'s passkeys.', 'authentry' ),
+				[ 'status' => 403 ]
+			);
+		}
+
+		/**
+		 * Filter whether the current user may manage another user's passkeys.
+		 *
+		 * @since 1.2.0
+		 *
+		 * @param bool $allowed Default: current_user_can( 'edit_users' ).
+		 * @param int  $user_id Target user ID.
+		 */
+		$allowed = (bool) apply_filters(
+			'authentry_can_manage_user_passkeys',
+			current_user_can( 'edit_users' ),
+			$param
+		);
+
+		if ( ! $allowed ) {
+			return new \WP_Error(
+				'forbidden',
+				__( 'You are not allowed to manage this user\'s passkeys.', 'authentry' ),
+				[ 'status' => 403 ]
+			);
+		}
+
+		return $param;
+	}
+
+	/**
+	 * Handle DELETE /credentials?user_id= (remove all passkeys for a user).
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_REST_Request $request The REST request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public function handle_delete_all_credentials( \WP_REST_Request $request ) {
+		$rate = $this->enforce_bucket( 'manage', 3 );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
+		}
+
+		$nonce_check = $this->verify_nonce_required( $request );
+		if ( is_wp_error( $nonce_check ) ) {
+			return $nonce_check;
+		}
+
+		$user_id = $this->resolve_manage_user_id( $request );
+		if ( is_wp_error( $user_id ) ) {
+			return $user_id;
+		}
+
+		// Only allow bulk delete when managing another user (or explicitly self via param).
+		if ( $user_id === get_current_user_id() && absint( $request->get_param( 'user_id' ) ) <= 0 ) {
+			return new \WP_Error(
+				'missing_user_id',
+				__( 'user_id is required to remove all passkeys.', 'authentry' ),
+				[ 'status' => 400 ]
+			);
+		}
+
+		$result = $this->auth->delete_all_credentials_for_user( $user_id );
+		if ( is_wp_error( $result ) ) {
+			return $this->wp_error_to_rest_error( $result );
+		}
+
+		return new \WP_REST_Response(
+			[
+				'success' => true,
+				'deleted' => (int) $result,
+			],
+			200
+		);
+	}
+
+	/**
+	 * Enforce a rate-limit bucket and return a WP_Error when exceeded.
+	 *
+	 * Stores retry_after on the error data for {@see maybe_add_retry_after_header()}.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $bucket          Bucket name.
+	 * @param  int    $max_multiplier  Multiplier for the configured max.
+	 * @return true|\WP_Error
+	 */
+	private function enforce_bucket( string $bucket, int $max_multiplier = 1 ) {
+		$result = $this->auth->enforce_rate_limit_bucket( $bucket, $max_multiplier );
+		if ( true === $result ) {
+			return true;
+		}
+
+		$retry = isset( $result['retry_after'] ) ? (int) $result['retry_after'] : 60;
+
+		return new \WP_Error(
+			'rate_limit_exceeded',
+			__( 'Too many requests. Please wait a moment and try again.', 'authentry' ),
+			[
+				'status'      => 429,
+				'retry_after' => $retry,
+			]
+		);
+	}
+
+	/**
+	 * Add Retry-After header when a rate_limit_exceeded error is returned.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_HTTP_Response $response Response object.
+	 * @param  \WP_REST_Server   $server   Server instance.
+	 * @param  \WP_REST_Request  $request  Request object.
+	 * @return \WP_HTTP_Response
+	 */
+	public function maybe_add_retry_after_header( $response, $server, $request ) {
+		unset( $server, $request );
+
+		if ( ! ( $response instanceof \WP_REST_Response ) ) {
+			return $response;
+		}
+
+		$data = $response->get_data();
+		if ( ! is_array( $data ) || ( $data['code'] ?? '' ) !== 'rate_limit_exceeded' ) {
+			return $response;
+		}
+
+		$retry = 60;
+		if ( isset( $data['data']['retry_after'] ) ) {
+			$retry = max( 1, (int) $data['data']['retry_after'] );
+		}
+
+		$response->header( 'Retry-After', (string) $retry );
+
+		return $response;
+	}
+
+	/**
+	 * Map a WP_Error to a REST-ready error with an HTTP status.
 	 *
 	 * @since  1.0.0
 	 * @author Hossein <hi@hossein.uk>
 	 *
-	 * @param  \WP_Error $error The WP_Error instance.
-	 * @return \WP_Error        WP_Error with status data attached.
+	 * @param  \WP_Error $error Source error.
+	 * @return \WP_Error
 	 */
 	private function wp_error_to_rest_error( \WP_Error $error ): \WP_Error {
 		$code = $error->get_error_code();
@@ -691,6 +905,7 @@ class Authentry_API {
 			'passkey_no_passkeys_for_user'  => 400,
 			'passkey_username_mismatch'     => 400,
 			'passkey_not_for_user'          => 400,
+			'passkey_login_failed'          => 400,
 			'invalid_user'                  => 400,
 			'no_passkeys'                   => 400,
 			'credential_not_found'          => 400,
@@ -714,6 +929,8 @@ class Authentry_API {
 			'max_passkeys_reached'  => 422,
 			'signature_invalid'     => 401,
 			'replay_attack'         => 401,
+			'login_blocked'         => 403,
+			'uv_required'           => 400,
 			'unsupported_algorithm' => 400,
 			'rate_limit_exceeded'   => 429,
 			'db_error'              => 500,
