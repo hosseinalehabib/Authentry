@@ -24,6 +24,42 @@ define( 'AUTHENTRY_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'AUTHENTRY_PLUGIN_BASENAME', plugin_basename( __FILE__ ) );
 
 /**
+ * Write a debug log line when WP_DEBUG logging is enabled.
+ *
+ * Never pass challenges, public keys, signatures, session tokens, or full
+ * credential IDs in $context. Gated by {@see 'authentry_debug_log'}.
+ *
+ * @since  1.2.0
+ * @author Hossein <hi@hossein.uk>
+ *
+ * @param  string               $message Human-readable message (no secrets).
+ * @param  array<string, mixed> $context Optional structured context (JSON-encoded).
+ * @return void
+ */
+function authentry_log( string $message, array $context = [] ): void {
+	/**
+	 * Filter whether Authentry writes debug log lines.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param bool $enabled Default: WP_DEBUG && WP_DEBUG_LOG.
+	 */
+	$enabled = (bool) apply_filters(
+		'authentry_debug_log',
+		defined( 'WP_DEBUG' ) && WP_DEBUG && defined( 'WP_DEBUG_LOG' ) && WP_DEBUG_LOG
+	);
+
+	if ( ! $enabled ) {
+		return;
+	}
+
+	$suffix = ! empty( $context ) ? ' ' . wp_json_encode( $context ) : '';
+
+	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional gated debug helper.
+	error_log( '[Authentry] ' . $message . $suffix );
+}
+
+/**
  * Darken a 6-digit hex colour for hover / pressed states.
  *
  * @since  1.0.0
@@ -545,13 +581,14 @@ spl_autoload_register( 'authentry_autoloader' );
  * @since  1.0.0
  * @author Hossein <hi@hossein.uk>
  *
+ * @param  bool $network_wide Whether the plugin is network-activated.
  * @return void
  */
-function authentry_activate(): void {
-    require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-settings.php';
-    require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-installer.php';
-    $installer = new Authentry_Installer();
-    $installer->activate();
+function authentry_activate( $network_wide = false ): void {
+	require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-settings.php';
+	require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-installer.php';
+	$installer = new Authentry_Installer();
+	$installer->activate( (bool) $network_wide );
 }
 register_activation_hook( __FILE__, 'authentry_activate' );
 
@@ -564,11 +601,41 @@ register_activation_hook( __FILE__, 'authentry_activate' );
  * @return void
  */
 function authentry_deactivate(): void {
-    require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-installer.php';
-    $installer = new Authentry_Installer();
-    $installer->deactivate();
+	require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-installer.php';
+	$installer = new Authentry_Installer();
+	$installer->deactivate();
 }
 register_deactivation_hook( __FILE__, 'authentry_deactivate' );
+
+/**
+ * Run pending DB migrations early on every request (cheap no-op when current).
+ *
+ * @since  1.2.0
+ * @author Hossein <hi@hossein.uk>
+ *
+ * @return void
+ */
+function authentry_maybe_upgrade(): void {
+	require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-installer.php';
+	Authentry_Installer::maybe_upgrade();
+}
+add_action( 'plugins_loaded', 'authentry_maybe_upgrade', 5 );
+
+/**
+ * Create Authentry tables when a new multisite blog is initialized.
+ *
+ * @since  1.2.0
+ * @author Hossein <hi@hossein.uk>
+ *
+ * @param  \WP_Site $new_site Newly created site.
+ * @return void
+ */
+function authentry_on_initialize_site( $new_site ): void {
+	require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-settings.php';
+	require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-installer.php';
+	Authentry_Installer::on_initialize_site( $new_site );
+}
+add_action( 'wp_initialize_site', 'authentry_on_initialize_site', 10, 1 );
 
 /**
  * Bootstrap the plugin on init (after translations may load).
