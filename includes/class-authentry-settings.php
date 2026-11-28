@@ -312,6 +312,7 @@ class Authentry_Settings {
 			'challenge_expiry'             => 300,
 			'require_password_first'       => '0',
 			'run_authenticate_filter'      => '1',
+			'detailed_login_errors'        => '0',
 			'rate_limit_max'               => 10,
 			'rate_limit_window'            => 60,
 			'ip_source'                    => 'remote_addr',
@@ -455,6 +456,7 @@ class Authentry_Settings {
 		$values['challenge_expiry']         = max( 60, min( 3600, absint( $values['challenge_expiry'] ?? 300 ) ) );
 		$values['require_password_first']   = self::sanitize_checkbox_value( $values['require_password_first'] ?? '0' );
 		$values['run_authenticate_filter']  = self::sanitize_checkbox_value( $values['run_authenticate_filter'] ?? '1' );
+		$values['detailed_login_errors']    = self::sanitize_checkbox_value( $values['detailed_login_errors'] ?? '0' );
 		$values['rate_limit_max']           = max( 3, min( 100, absint( $values['rate_limit_max'] ?? 10 ) ) );
 		$values['rate_limit_window']        = max( 10, min( 3600, absint( $values['rate_limit_window'] ?? 60 ) ) );
 		$values['ip_source']                = self::sanitize_ip_source( (string) ( $values['ip_source'] ?? 'remote_addr' ) );

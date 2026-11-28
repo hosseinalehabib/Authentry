@@ -1120,6 +1120,21 @@ class Authentry_Admin {
 		);
 
 		add_settings_field(
+			'authentry_detailed_login_errors',
+			esc_html__( 'Detailed login error messages', 'authentry' ),
+			[ $this, 'render_field_checkbox' ],
+			$page,
+			$section,
+			[
+				'key'         => 'detailed_login_errors',
+				'group'       => Authentry_Settings::GROUP_SECURITY,
+				'default'     => '0',
+				'aria_label'  => __( 'Detailed login error messages', 'authentry' ),
+				'description' => __( 'Helpful messages for users, but reveal whether an account exists and whether it has passkeys. Leave off to prevent account enumeration.', 'authentry' ),
+			]
+		);
+
+		add_settings_field(
 			'authentry_rate_limit_max',
 			esc_html__( 'Rate limit max requests', 'authentry' ),
 			[ $this, 'render_field_number' ],

@@ -774,6 +774,7 @@ class Authentry_API {
 			'passkey_no_passkeys_for_user'  => 400,
 			'passkey_username_mismatch'     => 400,
 			'passkey_not_for_user'          => 400,
+			'passkey_login_failed'          => 400,
 			'invalid_user'                  => 400,
 			'no_passkeys'                   => 400,
 			'credential_not_found'          => 400,

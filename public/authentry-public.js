@@ -1137,7 +1137,15 @@
 				} catch ( err ) {
 					Authentry._setButtonLoading( btn, false );
 					if ( msgWrap ) {
-						Authentry.showMessage( msgWrap, 'error', err.message || ( i18n.error || 'Authentication failed.' ) );
+						let message = err.message || ( i18n.error || 'Authentication failed.' );
+						// Generic anti-enumeration failure: keep server message; hint to clear username when usernameless is on.
+						if ( err.code === 'passkey_login_failed' && usernamelessEnabled ) {
+							const hint = i18n.clearUsernameHint || '';
+							if ( hint && message.indexOf( hint ) === -1 ) {
+								message = message + ' ' + hint;
+							}
+						}
+						Authentry.showMessage( msgWrap, 'error', message );
 					}
 				}
 			} );

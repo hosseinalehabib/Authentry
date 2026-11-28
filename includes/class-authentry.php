@@ -396,6 +396,7 @@ class Authentry {
 				'signupPasskeyReady' => esc_html__( 'Passkey ready. Submit the form to finish creating your account.', 'authentry' ),
 				'usePasswordInstead' => esc_html__( 'Use password instead', 'authentry' ),
 				'usePasskeyInstead'  => esc_html__( 'Use passkey instead', 'authentry' ),
+				'clearUsernameHint'  => esc_html__( 'If you already registered a passkey, clear the username field and sign in with your passkey only.', 'authentry' ),
 			],
 		];
 

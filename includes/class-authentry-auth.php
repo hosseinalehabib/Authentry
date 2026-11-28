@@ -418,6 +418,7 @@ class Authentry_Auth {
 	public function generate_auth_challenge( string $username_or_email = '' ) {
 		// Determine whether discoverable-credential login is enabled.
 		$usernameless_enabled = '1' === authentry_get( 'enable_usernameless_login', '1' );
+		$detailed_errors      = '1' === authentry_get( 'detailed_login_errors', '0' );
 		$username_or_email    = sanitize_text_field( $username_or_email );
 		$is_usernameless      = '' === $username_or_email;
 		$user                 = null;
@@ -431,12 +432,16 @@ class Authentry_Auth {
 			}
 
 			if ( ! $user ) {
-				return $this->passkey_login_hint_error(
-					'no_account',
-					$username_or_email,
-					$usernameless_enabled,
-					true
-				);
+				if ( $detailed_errors ) {
+					return $this->passkey_login_hint_error(
+						'no_account',
+						$username_or_email,
+						$usernameless_enabled,
+						true
+					);
+				}
+				// Anti-enumeration: identical challenge shape to a one-passkey account.
+				return $this->generate_decoy_auth_challenge( $username_or_email );
 			}
 		} elseif ( ! $usernameless_enabled ) {
 			return new \WP_Error( 'missing_username', __( 'Username or email is required.', 'authentry' ) );
@@ -456,14 +461,72 @@ class Authentry_Auth {
 		}
 
 		if ( ! $is_usernameless && empty( $credentials ) ) {
-			return $this->passkey_login_hint_error(
-				'no_passkeys',
-				$username_or_email,
-				$usernameless_enabled,
-				true
-			);
+			if ( $detailed_errors ) {
+				return $this->passkey_login_hint_error(
+					'no_passkeys',
+					$username_or_email,
+					$usernameless_enabled,
+					true
+				);
+			}
+			return $this->generate_decoy_auth_challenge( $username_or_email );
 		}
 
+		return $this->build_auth_challenge_response(
+			$user ? (int) $user->ID : 0,
+			$is_usernameless,
+			$is_usernameless ? '' : $username_or_email,
+			$credentials,
+			false
+		);
+	}
+
+	/**
+	 * Build a decoy authentication challenge that does not reveal account existence.
+	 *
+	 * Decoy allowCredentials always contains exactly one fake ID. Real accounts with
+	 * many passkeys return more IDs; that difference is acceptable and intentional.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $identifier Username or email that was submitted.
+	 * @return array|\WP_Error    Challenge options or RNG failure.
+	 */
+	private function generate_decoy_auth_challenge( string $identifier ) {
+		$fake_id = $this->base64url_encode(
+			substr( hash_hmac( 'sha256', strtolower( $identifier ), wp_salt( 'auth' ), true ), 0, 32 )
+		);
+
+		$credentials = [
+			[
+				'credential_id' => $fake_id,
+			],
+		];
+
+		return $this->build_auth_challenge_response( 0, false, $identifier, $credentials, true );
+	}
+
+	/**
+	 * Shared builder for real and decoy authentication challenges.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  int     $user_id            Target user ID (0 for usernameless/decoy).
+	 * @param  bool    $is_usernameless    Whether this is a usernameless challenge.
+	 * @param  string  $identifier_entered Submitted identifier (may be empty).
+	 * @param  array   $credentials        Rows with credential_id keys.
+	 * @param  bool    $is_decoy           Whether this is an anti-enumeration decoy.
+	 * @return array|\WP_Error
+	 */
+	private function build_auth_challenge_response(
+		int $user_id,
+		bool $is_usernameless,
+		string $identifier_entered,
+		array $credentials,
+		bool $is_decoy
+	) {
 		try {
 			$challenge_bytes = random_bytes( 32 );
 		} catch ( \Exception $e ) {
@@ -474,20 +537,19 @@ class Authentry_Auth {
 		$session_token = $this->generate_session_token();
 		$expiry        = (int) authentry_get( 'challenge_expiry', 300 );
 
-		// Browser binding prevents login CSRF (challenge signed in one browser, POSTed from another).
 		$binding      = bin2hex( random_bytes( 16 ) );
 		$binding_hash = hash( 'sha256', $binding );
 		$this->store_login_binding_cookie( $session_token, $binding, $expiry );
 
-		// Store challenge with mode metadata. user_id=0 means usernameless account discovery at verify time.
 		set_transient(
 			'authentry_challenge_' . $session_token,
 			[
 				'challenge'          => base64_encode( $challenge_bytes ),
-				'user_id'            => $user ? (int) $user->ID : 0,
+				'user_id'            => $user_id,
 				'is_usernameless'    => $is_usernameless,
-				'identifier_entered' => $is_usernameless ? '' : $username_or_email,
+				'identifier_entered' => $identifier_entered,
 				'binding_hash'       => $binding_hash,
+				'decoy'              => $is_decoy,
 			],
 			$expiry
 		);
@@ -497,7 +559,7 @@ class Authentry_Auth {
 		$allow_credentials = [];
 		if ( ! $is_usernameless ) {
 			$allow_credentials = array_map(
-				function ( $row ) {
+				static function ( $row ) {
 					return [
 						'id'   => $row['credential_id'],
 						'type' => 'public-key',
@@ -513,7 +575,7 @@ class Authentry_Auth {
 			'session_token'    => $session_token,
 			'timeout'          => $expiry * 1000,
 			'rp_id'            => sanitize_text_field( $rp_id ),
-			'user_id'          => $user ? (int) $user->ID : 0,
+			'user_id'          => $user_id,
 			'usernameless'     => $is_usernameless,
 		];
 
@@ -523,9 +585,9 @@ class Authentry_Auth {
 		 * @since 1.0.0
 		 *
 		 * @param array $options The request options array.
-		 * @param int   $user_id The user ID, or 0 for usernameless mode.
+		 * @param int   $user_id The user ID, or 0 for usernameless/decoy mode.
 		 */
-		return apply_filters( 'authentry_request_options', $options, $user ? (int) $user->ID : 0 );
+		return apply_filters( 'authentry_request_options', $options, $user_id );
 	}
 
 	/**
@@ -580,6 +642,13 @@ class Authentry_Auth {
 				: '';
 			$usernameless_enabled = '1' === authentry_get( 'enable_usernameless_login', '1' );
 			$username_was_entered = ! $challenge_usernameless && '' !== $identifier_entered;
+			$detailed_errors      = '1' === authentry_get( 'detailed_login_errors', '0' );
+			$is_decoy_challenge   = ! empty( $transient_data['decoy'] );
+
+			// Decoy challenges never authenticate; return the generic failure.
+			if ( $is_decoy_challenge ) {
+				return $this->generic_passkey_login_failed_error();
+			}
 
 			// ----------------------------------------------------------------
 			// 2. Decode and verify clientDataJSON.
@@ -660,6 +729,9 @@ class Authentry_Auth {
 					);
 
 					if ( is_array( $row_other ) && (int) $row_other['user_id'] !== $user_id ) {
+						if ( ! $detailed_errors ) {
+							return $this->generic_passkey_login_failed_error();
+						}
 						return $this->passkey_login_hint_error(
 							'passkey_mismatch',
 							$identifier_entered,
@@ -670,12 +742,19 @@ class Authentry_Auth {
 				}
 
 				if ( $username_was_entered ) {
+					if ( ! $detailed_errors ) {
+						return $this->generic_passkey_login_failed_error();
+					}
 					return $this->passkey_login_hint_error(
 						'passkey_not_for_user',
 						$identifier_entered,
 						$usernameless_enabled,
 						true
 					);
+				}
+
+				if ( ! $detailed_errors ) {
+					return $this->generic_passkey_login_failed_error();
 				}
 
 				return new \WP_Error( 'credential_not_found', __( 'Passkey not found. It may have been removed.', 'authentry' ) );
@@ -2242,7 +2321,7 @@ class Authentry_Auth {
 			return $this->auth_challenge_unavailable_error();
 		}
 
-		$label = $this->format_login_identifier_label( $identifier_entered );
+		$label = esc_html( $this->format_login_identifier_label( $identifier_entered ) );
 
 		if ( 'no_account' === $reason ) {
 			if ( $usernameless_enabled ) {
@@ -2273,7 +2352,7 @@ class Authentry_Auth {
 						'No passkey is registered for "%1$s". If your passkey belongs to another sign-in name, %2$s. Otherwise sign in with your password and add a passkey from your account.',
 						'authentry'
 					),
-					esc_html( $label ),
+					$label,
 					authentry_passkey_clear_username_hint_html( false )
 				);
 			} else {
@@ -2298,7 +2377,7 @@ class Authentry_Auth {
 						'This passkey does not belong to "%1$s". %2$s.',
 						'authentry'
 					),
-					esc_html( $label ),
+					$label,
 					authentry_passkey_clear_username_hint_html( false )
 				);
 			} else {
@@ -2318,7 +2397,7 @@ class Authentry_Auth {
 						'This passkey is not registered for "%1$s". %2$s.',
 						'authentry'
 					),
-					esc_html( $label ),
+					$label,
 					authentry_passkey_clear_username_hint_html( false )
 				);
 			} else {
@@ -2333,6 +2412,21 @@ class Authentry_Auth {
 		}
 
 		return new \WP_Error( $code, $message );
+	}
+
+	/**
+	 * Generic passkey login failure that does not reveal account or credential state.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return \WP_Error
+	 */
+	private function generic_passkey_login_failed_error(): \WP_Error {
+		return new \WP_Error(
+			'passkey_login_failed',
+			__( 'We couldn\'t sign you in with a passkey. Try again, use a different passkey, or sign in with your password.', 'authentry' )
+		);
 	}
 
 	/**
