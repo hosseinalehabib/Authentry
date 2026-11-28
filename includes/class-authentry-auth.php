@@ -433,8 +433,30 @@ class Authentry_Auth {
 				return new \WP_Error( 'db_error', __( 'Failed to save passkey.', 'authentry' ) );
 			}
 
+			$credential_db_id = (int) $wpdb->insert_id;
+
 			// Keep developer-facing user meta in sync after a successful enrollment.
 			self::sync_user_has_passkey_meta( $user_id );
+
+			/**
+			 * Fires after a passkey credential is stored successfully.
+			 *
+			 * @since 1.2.0
+			 *
+			 * @param int                  $credential_db_id New credential row ID.
+			 * @param int                  $user_id          Owner user ID.
+			 * @param array<string, mixed> $info             device_name, aaguid, context.
+			 */
+			do_action(
+				'authentry_passkey_registered',
+				$credential_db_id,
+				$user_id,
+				[
+					'device_name' => $device_name,
+					'aaguid'      => $aaguid,
+					'context'     => ( 'signup' === $expected_purpose ) ? 'signup' : 'profile',
+				]
+			);
 
 			return [
 				'success'       => true,
@@ -645,6 +667,8 @@ class Authentry_Auth {
 	/**
 	 * Verify an authentication response from the client and log the user in.
 	 *
+	 * Fires {@see 'authentry_login_failed'} once for any WP_Error result.
+	 *
 	 * @since  1.0.0
 	 * @author Hossein <hi@hossein.uk>
 	 *
@@ -654,6 +678,45 @@ class Authentry_Auth {
 	 * @return array|\WP_Error       { success, redirect_url } or WP_Error.
 	 */
 	public function verify_authentication( array $credential, string $session_token, bool $remember = false ) {
+		$resolved_user_id = 0;
+		$result           = $this->verify_authentication_attempt( $credential, $session_token, $remember, $resolved_user_id );
+
+		if ( is_wp_error( $result ) ) {
+			/**
+			 * Fires when a passkey login attempt fails.
+			 *
+			 * @since 1.2.0
+			 *
+			 * @param string               $reason_code Error code from the failure.
+			 * @param int                  $user_id     Known user ID, or 0 when unknown.
+			 * @param array<string, mixed> $context     Safe context (no secrets).
+			 */
+			do_action(
+				'authentry_login_failed',
+				$result->get_error_code(),
+				$resolved_user_id,
+				[
+					'message' => $result->get_error_message(),
+				]
+			);
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Core passkey assertion verification and session creation.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  array  $credential       PublicKeyCredential JSON from client.
+	 * @param  string $session_token    Session token for challenge lookup.
+	 * @param  bool   $remember         Whether to set a persistent auth cookie.
+	 * @param  int    $resolved_user_id Set to the known user ID when available.
+	 * @return array|\WP_Error          { success, redirect_url } or WP_Error.
+	 */
+	private function verify_authentication_attempt( array $credential, string $session_token, bool $remember, int &$resolved_user_id ) {
 		try {
 			// ----------------------------------------------------------------
 			// 1. Retrieve and validate challenge transient.
@@ -687,7 +750,8 @@ class Authentry_Auth {
 				return new \WP_Error( 'invalid_challenge', __( 'Challenge expired or invalid. Please try again.', 'authentry' ) );
 			}
 
-			$user_id             = isset( $transient_data['user_id'] ) ? (int) $transient_data['user_id'] : 0;
+			$user_id                = isset( $transient_data['user_id'] ) ? (int) $transient_data['user_id'] : 0;
+			$resolved_user_id       = $user_id;
 			$challenge_usernameless = ! empty( $transient_data['is_usernameless'] );
 			$identifier_entered   = isset( $transient_data['identifier_entered'] )
 				? sanitize_text_field( (string) $transient_data['identifier_entered'] )
@@ -814,7 +878,8 @@ class Authentry_Auth {
 			}
 
 			// Trust credential ownership once DB lookup succeeds, including usernameless mode.
-			$user_id = (int) $row['user_id'];
+			$user_id          = (int) $row['user_id'];
+			$resolved_user_id = $user_id;
 			if ( $user_id <= 0 ) {
 				return new \WP_Error( 'invalid_user', __( 'User not found.', 'authentry' ) );
 			}
@@ -992,6 +1057,16 @@ class Authentry_Auth {
 
 				wp_set_auth_cookie( $user_id, $remember );
 				do_action( 'wp_login', $user->user_login, $user );
+
+				/**
+				 * Fires after a successful passkey login (auth cookie set).
+				 *
+				 * @since 1.2.0
+				 *
+				 * @param \WP_User $user             Authenticated user.
+				 * @param int      $credential_db_id Credential table row ID.
+				 */
+				do_action( 'authentry_login_success', $user, (int) $row['id'] );
 
 				set_transient( 'authentry_passkey_login_' . $user_id, '1', MINUTE_IN_SECONDS );
 
@@ -1293,6 +1368,19 @@ class Authentry_Auth {
 		// Refresh cached passkey status when the last credential is removed.
 		self::sync_user_has_passkey_meta( $user_id );
 
+		$actor_id = get_current_user_id();
+
+		/**
+		 * Fires after a passkey credential is deleted.
+		 *
+		 * @since 1.2.0
+		 *
+		 * @param int $credential_db_id Deleted credential row ID.
+		 * @param int $user_id          Owner user ID.
+		 * @param int $actor_id         User who performed the delete (0 if none).
+		 */
+		do_action( 'authentry_passkey_deleted', $credential_db_id, $user_id, $actor_id );
+
 		return true;
 	}
 
@@ -1312,6 +1400,19 @@ class Authentry_Auth {
 
 		global $wpdb;
 
+		// Capture row IDs so lifecycle hooks can fire for each deleted credential.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$ids = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT id FROM {$wpdb->prefix}authentry_credentials WHERE user_id = %d",
+				$user_id
+			)
+		);
+
+		if ( ! is_array( $ids ) ) {
+			$ids = [];
+		}
+
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$deleted = $wpdb->delete(
 			$wpdb->prefix . 'authentry_credentials',
@@ -1324,6 +1425,20 @@ class Authentry_Auth {
 		}
 
 		self::sync_user_has_passkey_meta( $user_id );
+
+		$actor_id = get_current_user_id();
+		foreach ( $ids as $credential_db_id ) {
+			/**
+			 * Fires after a passkey credential is deleted.
+			 *
+			 * @since 1.2.0
+			 *
+			 * @param int $credential_db_id Deleted credential row ID.
+			 * @param int $user_id          Owner user ID.
+			 * @param int $actor_id         User who performed the delete (0 if none).
+			 */
+			do_action( 'authentry_passkey_deleted', (int) $credential_db_id, $user_id, $actor_id );
+		}
 
 		return (int) $deleted;
 	}
@@ -1431,6 +1546,20 @@ class Authentry_Auth {
 		if ( false === $result ) {
 			return new \WP_Error( 'db_error', __( 'Failed to rename passkey.', 'authentry' ) );
 		}
+
+		$actor_id = get_current_user_id();
+
+		/**
+		 * Fires after a passkey is renamed successfully.
+		 *
+		 * @since 1.2.0
+		 *
+		 * @param int    $credential_db_id Credential row ID.
+		 * @param int    $user_id          Owner user ID.
+		 * @param string $new_name         Sanitized new device name.
+		 * @param int    $actor_id         User who performed the rename (0 if none).
+		 */
+		do_action( 'authentry_passkey_renamed', $credential_db_id, $user_id, $sanitized_name, $actor_id );
 
 		return $sanitized_name;
 	}
