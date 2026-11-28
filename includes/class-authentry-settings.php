@@ -312,6 +312,10 @@ class Authentry_Settings {
 			'challenge_expiry'             => 300,
 			'require_password_first'       => '0',
 			'run_authenticate_filter'      => '1',
+			'rate_limit_max'               => 10,
+			'rate_limit_window'            => 60,
+			'ip_source'                    => 'remote_addr',
+			'trusted_proxies'              => '',
 			'rp_id'                        => authentry_get_default_rp_id(),
 			'rp_name'                      => get_bloginfo( 'name' ),
 			'remove_data_on_uninstall'     => '0',
@@ -451,11 +455,30 @@ class Authentry_Settings {
 		$values['challenge_expiry']         = max( 60, min( 3600, absint( $values['challenge_expiry'] ?? 300 ) ) );
 		$values['require_password_first']   = self::sanitize_checkbox_value( $values['require_password_first'] ?? '0' );
 		$values['run_authenticate_filter']  = self::sanitize_checkbox_value( $values['run_authenticate_filter'] ?? '1' );
+		$values['rate_limit_max']           = max( 3, min( 100, absint( $values['rate_limit_max'] ?? 10 ) ) );
+		$values['rate_limit_window']        = max( 10, min( 3600, absint( $values['rate_limit_window'] ?? 60 ) ) );
+		$values['ip_source']                = self::sanitize_ip_source( (string) ( $values['ip_source'] ?? 'remote_addr' ) );
+		$values['trusted_proxies']          = sanitize_textarea_field( (string) ( $values['trusted_proxies'] ?? '' ) );
 		$values['rp_id']                    = sanitize_text_field( (string) ( $values['rp_id'] ?? authentry_get_default_rp_id() ) );
 		$values['rp_name']                  = sanitize_text_field( (string) ( $values['rp_name'] ?? get_bloginfo( 'name' ) ) );
 		$values['remove_data_on_uninstall'] = self::sanitize_checkbox_value( $values['remove_data_on_uninstall'] ?? '0' );
 
 		return $values;
+	}
+
+	/**
+	 * Sanitize the client IP source setting.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $value Raw value.
+	 * @return string        One of remote_addr|cloudflare|x_forwarded_for|x_real_ip.
+	 */
+	private static function sanitize_ip_source( string $value ): string {
+		$allowed = [ 'remote_addr', 'cloudflare', 'x_forwarded_for', 'x_real_ip' ];
+		$value   = sanitize_key( $value );
+		return in_array( $value, $allowed, true ) ? $value : 'remote_addr';
 	}
 
 	/**

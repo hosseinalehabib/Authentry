@@ -666,6 +666,7 @@ function authentry_init(): void {
 		'class-authentry-shortcode.php',
 		'class-authentry-passkey-reminder.php',
 		'class-authentry-compat.php',
+		'class-authentry-rate-limiter.php',
 		'class-authentry.php',
 	];
 

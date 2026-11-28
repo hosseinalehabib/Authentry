@@ -1247,10 +1247,7 @@ class Authentry_Auth {
 	// =========================================================================
 
 	/**
-	 * Check and enforce rate limiting for a given IP address.
-	 *
-	 * Uses a transient keyed by the MD5 of the IP.
-	 * Allows up to 10 requests per minute.
+	 * Legacy rate-limit helper (bucket `legacy`). Prefer {@see Authentry_Rate_Limiter}.
 	 *
 	 * @since  1.0.0
 	 * @author Hossein <hi@hossein.uk>
@@ -1259,35 +1256,37 @@ class Authentry_Auth {
 	 * @return bool       True if allowed, false if rate limit exceeded.
 	 */
 	public function check_rate_limit( string $ip ): bool {
-		$key   = 'authentry_rate_' . md5( $ip );
-		$count = (int) get_transient( $key );
+		$max    = (int) authentry_get( 'rate_limit_max', 10 );
+		$window = (int) authentry_get( 'rate_limit_window', 60 );
+		$limiter = new Authentry_Rate_Limiter();
+		$result  = $limiter->hit( 'legacy', $ip, $max, $window );
 
-		if ( $count >= 10 ) {
-			return false;
+		return ! empty( $result['allowed'] );
+	}
+
+	/**
+	 * Enforce a named rate-limit bucket for the current client IP.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $bucket Bucket name (auth_challenge, auth_verify, register, manage).
+	 * @param  int    $max_multiplier Multiplier applied to the configured max (manage uses 3).
+	 * @return true|array{allowed:false,retry_after:int} True when allowed; array when limited.
+	 */
+	public function enforce_rate_limit_bucket( string $bucket, int $max_multiplier = 1 ) {
+		$max    = max( 3, min( 100, (int) authentry_get( 'rate_limit_max', 10 ) ) );
+		$window = max( 10, min( 3600, (int) authentry_get( 'rate_limit_window', 60 ) ) );
+		$max    = max( 1, $max * max( 1, $max_multiplier ) );
+
+		$limiter = new Authentry_Rate_Limiter();
+		$result  = $limiter->hit( $bucket, $this->get_client_ip(), $max, $window );
+
+		if ( ! empty( $result['allowed'] ) ) {
+			return true;
 		}
 
-		if ( 0 === $count ) {
-			// First request in this window — set with 60 second expiry.
-			set_transient( $key, 1, 60 );
-		} else {
-			// Increment existing counter.
-			// Use object cache increment if available, otherwise read-increment-write.
-			$incremented = false;
-
-			if ( wp_using_ext_object_cache() ) {
-				$group = 'transient';
-				$new   = wp_cache_incr( $key, 1, $group );
-				if ( false !== $new ) {
-					$incremented = true;
-				}
-			}
-
-			if ( ! $incremented ) {
-				set_transient( $key, $count + 1, 60 );
-			}
-		}
-
-		return true;
+		return $result;
 	}
 
 	// =========================================================================
@@ -1673,9 +1672,7 @@ class Authentry_Auth {
 	}
 
 	/**
-	 * Get the current client IP address.
-	 *
-	 * Checks common proxy headers before falling back to REMOTE_ADDR.
+	 * Get the current client IP address using the configured trust model.
 	 *
 	 * @since  1.0.0
 	 * @author Hossein <hi@hossein.uk>
@@ -1683,24 +1680,226 @@ class Authentry_Auth {
 	 * @return string The client IP address, or '0.0.0.0' as fallback.
 	 */
 	public function get_client_ip(): string {
-		$headers = [
-			'HTTP_CF_CONNECTING_IP',
-			'HTTP_X_REAL_IP',
-			'HTTP_X_FORWARDED_FOR',
-			'REMOTE_ADDR',
-		];
+		$remote = $this->sanitize_ip_value(
+			isset( $_SERVER['REMOTE_ADDR'] ) ? wp_unslash( $_SERVER['REMOTE_ADDR'] ) : ''
+		);
+		$source = sanitize_key( (string) authentry_get( 'ip_source', 'remote_addr' ) );
+		$ip     = $remote;
 
-		foreach ( $headers as $header ) {
-			if ( ! empty( $_SERVER[ $header ] ) ) {
-				// HTTP_X_FORWARDED_FOR can contain a comma-separated list; take the first.
-				$ip = trim( explode( ',', sanitize_text_field( wp_unslash( $_SERVER[ $header ] ) ) )[0] );
-				if ( filter_var( $ip, FILTER_VALIDATE_IP ) ) {
-					return $ip;
+		if ( 'cloudflare' === $source ) {
+			$cf = $this->sanitize_ip_value(
+				isset( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ? wp_unslash( $_SERVER['HTTP_CF_CONNECTING_IP'] ) : ''
+			);
+			if ( '' !== $cf && '' !== $remote && self::ip_in_cidrs( $remote, $this->get_cloudflare_cidrs() ) ) {
+				$ip = $cf;
+			}
+		} elseif ( 'x_forwarded_for' === $source ) {
+			if ( '' !== $remote && self::ip_in_cidrs( $remote, $this->get_trusted_proxy_cidrs() ) ) {
+				$xff = isset( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ? wp_unslash( $_SERVER['HTTP_X_FORWARDED_FOR'] ) : '';
+				$ip  = $this->extract_client_from_xff( (string) $xff, $remote );
+			}
+		} elseif ( 'x_real_ip' === $source ) {
+			if ( '' !== $remote && self::ip_in_cidrs( $remote, $this->get_trusted_proxy_cidrs() ) ) {
+				$real = $this->sanitize_ip_value(
+					isset( $_SERVER['HTTP_X_REAL_IP'] ) ? wp_unslash( $_SERVER['HTTP_X_REAL_IP'] ) : ''
+				);
+				if ( '' !== $real ) {
+					$ip = $real;
 				}
 			}
 		}
 
-		return '0.0.0.0';
+		if ( '' === $ip ) {
+			$ip = '0.0.0.0';
+		}
+
+		/**
+		 * Filter the resolved client IP address.
+		 *
+		 * @since 1.2.0
+		 *
+		 * @param string $ip Resolved IP.
+		 */
+		$filtered = apply_filters( 'authentry_client_ip', $ip );
+
+		return is_string( $filtered ) && '' !== $filtered ? $filtered : $ip;
+	}
+
+	/**
+	 * Whether an IP address falls inside any of the given CIDR ranges.
+	 *
+	 * Supports IPv4 and IPv6. Invalid IP or CIDR input returns false.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string   $ip    IP address to test.
+	 * @param  string[] $cidrs CIDR strings (e.g. 192.0.2.0/24, 2001:db8::/32).
+	 * @return bool
+	 */
+	public static function ip_in_cidrs( string $ip, array $cidrs ): bool {
+		$ip_bin = @inet_pton( $ip ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- invalid IP returns false.
+		if ( false === $ip_bin ) {
+			return false;
+		}
+
+		foreach ( $cidrs as $cidr ) {
+			if ( ! is_string( $cidr ) || '' === $cidr ) {
+				continue;
+			}
+			if ( self::ip_in_cidr( $ip_bin, $cidr ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Test a packed IP against a single CIDR string.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $ip_bin Packed IP from inet_pton.
+	 * @param  string $cidr   CIDR notation.
+	 * @return bool
+	 */
+	private static function ip_in_cidr( string $ip_bin, string $cidr ): bool {
+		$parts = explode( '/', $cidr, 2 );
+		if ( 2 !== count( $parts ) ) {
+			return false;
+		}
+
+		$network = trim( $parts[0] );
+		$prefix  = (int) $parts[1];
+		$net_bin = @inet_pton( $network ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		if ( false === $net_bin || strlen( $net_bin ) !== strlen( $ip_bin ) ) {
+			return false;
+		}
+
+		$max_bits = 4 === strlen( $ip_bin ) ? 32 : 128;
+		if ( $prefix < 0 || $prefix > $max_bits ) {
+			return false;
+		}
+
+		// Compare the first $prefix bits.
+		$full_bytes = intdiv( $prefix, 8 );
+		$remain     = $prefix % 8;
+
+		if ( $full_bytes > 0 && substr( $ip_bin, 0, $full_bytes ) !== substr( $net_bin, 0, $full_bytes ) ) {
+			return false;
+		}
+
+		if ( 0 === $remain ) {
+			return true;
+		}
+
+		$mask = ( 0xFF << ( 8 - $remain ) ) & 0xFF;
+		return ( ord( $ip_bin[ $full_bytes ] ) & $mask ) === ( ord( $net_bin[ $full_bytes ] ) & $mask );
+	}
+
+	/**
+	 * Sanitize a raw IP string (single address only).
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  mixed $raw Raw header value.
+	 * @return string     Valid IP or empty string.
+	 */
+	private function sanitize_ip_value( $raw ): string {
+		if ( ! is_string( $raw ) || '' === $raw ) {
+			return '';
+		}
+		$ip = trim( sanitize_text_field( $raw ) );
+		return filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : '';
+	}
+
+	/**
+	 * Walk X-Forwarded-For from the right, skipping trusted proxies.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $xff    Raw XFF header.
+	 * @param  string $remote REMOTE_ADDR fallback.
+	 * @return string         Client IP.
+	 */
+	private function extract_client_from_xff( string $xff, string $remote ): string {
+		$parts = array_reverse( array_map( 'trim', explode( ',', $xff ) ) );
+		$trust = $this->get_trusted_proxy_cidrs();
+
+		foreach ( $parts as $candidate ) {
+			$ip = $this->sanitize_ip_value( $candidate );
+			if ( '' === $ip ) {
+				continue;
+			}
+			if ( self::ip_in_cidrs( $ip, $trust ) ) {
+				continue;
+			}
+			return $ip;
+		}
+
+		return $remote;
+	}
+
+	/**
+	 * Trusted proxy CIDRs from the Advanced setting (one per line).
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return string[]
+	 */
+	private function get_trusted_proxy_cidrs(): array {
+		$raw = (string) authentry_get( 'trusted_proxies', '' );
+		$lines = preg_split( '/\r\n|\r|\n/', $raw );
+		$cidrs = [];
+		if ( ! is_array( $lines ) ) {
+			return [];
+		}
+		foreach ( $lines as $line ) {
+			$line = trim( sanitize_text_field( (string) $line ) );
+			if ( '' === $line || 0 === strpos( $line, '#' ) ) {
+				continue;
+			}
+			// Allow bare IPs by treating them as /32 or /128.
+			if ( false === strpos( $line, '/' ) ) {
+				if ( filter_var( $line, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 ) ) {
+					$line .= '/32';
+				} elseif ( filter_var( $line, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 ) ) {
+					$line .= '/128';
+				} else {
+					continue;
+				}
+			}
+			$cidrs[] = $line;
+		}
+		return $cidrs;
+	}
+
+	/**
+	 * Cloudflare CIDR list from the bundled data file.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return string[]
+	 */
+	private function get_cloudflare_cidrs(): array {
+		static $cidrs = null;
+		if ( null !== $cidrs ) {
+			return $cidrs;
+		}
+		$file = AUTHENTRY_PLUGIN_DIR . 'includes/data/cloudflare-ips.php';
+		if ( file_exists( $file ) ) {
+			require_once $file;
+		}
+		$cidrs = function_exists( 'authentry_get_cloudflare_ip_ranges' )
+			? authentry_get_cloudflare_ip_ranges()
+			: [];
+		return $cidrs;
 	}
 
 	/**

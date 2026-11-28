@@ -93,6 +93,8 @@ class Authentry_Admin {
 		add_action( 'admin_enqueue_scripts', [ $this, 'enqueue_admin_menu_icon_styles' ] );
 		add_action( 'admin_enqueue_scripts', [ $this, 'enqueue_admin_assets' ] );
 		add_filter( 'admin_body_class', [ $this, 'append_admin_body_class' ] );
+		add_action( 'admin_notices', [ $this, 'maybe_show_proxy_ip_notice' ] );
+		add_action( 'wp_ajax_authentry_dismiss_proxy_notice', [ $this, 'ajax_dismiss_proxy_notice' ] );
 		$this->register_admin_screen_load_hooks();
 	}
 
@@ -1116,6 +1118,38 @@ class Authentry_Admin {
 				'description' => __( 'Respect lockouts and account approval from other plugins. Turn off only if a plugin wrongly blocks passkey logins.', 'authentry' ),
 			]
 		);
+
+		add_settings_field(
+			'authentry_rate_limit_max',
+			esc_html__( 'Rate limit max requests', 'authentry' ),
+			[ $this, 'render_field_number' ],
+			$page,
+			$section,
+			[
+				'key'         => 'rate_limit_max',
+				'group'       => Authentry_Settings::GROUP_SECURITY,
+				'default'     => '10',
+				'min'         => '3',
+				'max'         => '100',
+				'description' => __( 'Maximum requests per client IP in each rate-limit window, per endpoint bucket (challenge, verify, register).', 'authentry' ),
+			]
+		);
+
+		add_settings_field(
+			'authentry_rate_limit_window',
+			esc_html__( 'Rate limit window (seconds)', 'authentry' ),
+			[ $this, 'render_field_number' ],
+			$page,
+			$section,
+			[
+				'key'         => 'rate_limit_window',
+				'group'       => Authentry_Settings::GROUP_SECURITY,
+				'default'     => '60',
+				'min'         => '10',
+				'max'         => '3600',
+				'description' => __( 'Fixed window length for rate limiting. Counters reset when the window rolls over.', 'authentry' ),
+			]
+		);
 	}
 
 	/**
@@ -1159,6 +1193,34 @@ class Authentry_Admin {
 				'group'       => Authentry_Settings::GROUP_SECURITY,
 				'default'     => get_bloginfo( 'name' ),
 				'description' => __( 'Human-readable site name shown in the browser or OS passkey picker; defaults to your site title.', 'authentry' ),
+			]
+		);
+
+		add_settings_field(
+			'authentry_ip_source',
+			esc_html__( 'Client IP source', 'authentry' ),
+			[ $this, 'render_field_ip_source' ],
+			$page,
+			$section,
+			[
+				'key'         => 'ip_source',
+				'group'       => Authentry_Settings::GROUP_SECURITY,
+				'default'     => 'remote_addr',
+				'description' => __( 'How Authentry resolves the visitor IP for rate limiting. Use Cloudflare or a forwarded header only when traffic reaches PHP through a trusted proxy.', 'authentry' ),
+			]
+		);
+
+		add_settings_field(
+			'authentry_trusted_proxies',
+			esc_html__( 'Trusted proxies', 'authentry' ),
+			[ $this, 'render_field_textarea' ],
+			$page,
+			$section,
+			[
+				'key'         => 'trusted_proxies',
+				'group'       => Authentry_Settings::GROUP_SECURITY,
+				'default'     => '',
+				'description' => __( 'One IP or CIDR per line (IPv4 or IPv6). Required when Client IP source is X-Forwarded-For or X-Real-IP. REMOTE_ADDR must match a trusted proxy before those headers are used.', 'authentry' ),
 			]
 		);
 
@@ -1318,6 +1380,126 @@ class Authentry_Admin {
 			esc_textarea( $value )
 		);
 		$this->render_field_help_text( $args );
+	}
+
+	/**
+	 * Render the Client IP source select with detected header values.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  array $args Field arguments.
+	 * @return void
+	 */
+	public function render_field_ip_source( array $args ): void {
+		$id      = $this->get_field_html_id( $args );
+		$name    = $this->get_field_input_name( $args );
+		$value   = (string) $this->get_field_value( $args );
+		$options = [
+			'remote_addr'     => __( 'REMOTE_ADDR only (default)', 'authentry' ),
+			'cloudflare'      => __( 'Cloudflare CF-Connecting-IP', 'authentry' ),
+			'x_forwarded_for' => __( 'X-Forwarded-For (trusted proxies)', 'authentry' ),
+			'x_real_ip'       => __( 'X-Real-IP (trusted proxies)', 'authentry' ),
+		];
+
+		echo '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $name ) . '" class="authentry-input">';
+		foreach ( $options as $opt_value => $label ) {
+			printf(
+				'<option value="%1$s" %2$s>%3$s</option>',
+				esc_attr( $opt_value ),
+				selected( $value, $opt_value, false ),
+				esc_html( $label )
+			);
+		}
+		echo '</select>';
+
+		$detected = $this->get_detected_ip_headers_summary();
+		if ( '' !== $detected ) {
+			echo '<p class="description"><code>' . esc_html( $detected ) . '</code></p>';
+		}
+
+		$this->render_field_help_text( $args );
+	}
+
+	/**
+	 * Build a short summary of proxy-related request headers for admins.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return string Human-readable detected values.
+	 */
+	private function get_detected_ip_headers_summary(): string {
+		$remote = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '-';
+		$cf     = isset( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ) : '-';
+		$xff    = isset( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) : '-';
+
+		return sprintf(
+			/* translators: 1: REMOTE_ADDR, 2: CF-Connecting-IP, 3: X-Forwarded-For */
+			__( 'REMOTE_ADDR: %1$s, CF-Connecting-IP: %2$s, X-Forwarded-For: %3$s', 'authentry' ),
+			$remote,
+			$cf,
+			$xff
+		);
+	}
+
+	/**
+	 * Dismissible notice when proxy headers are present but ignored.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return void
+	 */
+	public function maybe_show_proxy_ip_notice(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		if ( ! $screen || false === strpos( (string) $screen->id, 'authentry' ) ) {
+			return;
+		}
+
+		if ( get_user_meta( get_current_user_id(), 'authentry_dismiss_proxy_notice', true ) ) {
+			return;
+		}
+
+		$source = authentry_get( 'ip_source', 'remote_addr' );
+		if ( 'remote_addr' !== $source ) {
+			return;
+		}
+
+		$has_proxy_header = ! empty( $_SERVER['HTTP_CF_CONNECTING_IP'] )
+			|| ! empty( $_SERVER['HTTP_X_FORWARDED_FOR'] )
+			|| ! empty( $_SERVER['HTTP_X_REAL_IP'] );
+
+		if ( ! $has_proxy_header ) {
+			return;
+		}
+
+		$advanced_url = admin_url( 'admin.php?page=authentry-advanced' );
+		echo '<div class="notice notice-warning is-dismissible authentry-proxy-notice"><p>';
+		echo esc_html__( 'Your site seems to be behind a proxy/CDN. Set Authentry → Advanced → Client IP source so rate limiting uses the real visitor IP.', 'authentry' );
+		echo ' <a href="' . esc_url( $advanced_url ) . '">' . esc_html__( 'Open Advanced settings', 'authentry' ) . '</a>';
+		echo '</p></div>';
+	}
+
+	/**
+	 * AJAX: dismiss the proxy IP admin notice for the current user.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return void
+	 */
+	public function ajax_dismiss_proxy_notice(): void {
+		check_ajax_referer( 'authentry_dismiss_proxy_notice', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( null, 403 );
+		}
+		update_user_meta( get_current_user_id(), 'authentry_dismiss_proxy_notice', '1' );
+		wp_send_json_success();
 	}
 
 	/**

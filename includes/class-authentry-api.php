@@ -56,6 +56,7 @@ class Authentry_API {
 	 */
 	public function register_hooks(): void {
 		add_action( 'rest_api_init', [ $this, 'register_routes' ] );
+		add_filter( 'rest_post_dispatch', [ $this, 'maybe_add_retry_after_header' ], 10, 3 );
 	}
 
 	/**
@@ -273,14 +274,9 @@ class Authentry_API {
 			return $nonce_check;
 		}
 
-		// Rate limiting.
-		$ip = $this->auth->get_client_ip();
-		if ( ! $this->auth->check_rate_limit( $ip ) ) {
-			return new \WP_Error(
-				'rate_limit_exceeded',
-				__( 'Too many requests. Please wait a moment and try again.', 'authentry' ),
-				[ 'status' => 429 ]
-			);
+		$rate = $this->enforce_bucket( 'register' );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
 		}
 
 		$user_id = get_current_user_id();
@@ -343,14 +339,9 @@ class Authentry_API {
 			);
 		}
 
-		// Shared IP-based throttling with login / registration endpoints.
-		$ip = $this->auth->get_client_ip();
-		if ( ! $this->auth->check_rate_limit( $ip ) ) {
-			return new \WP_Error(
-				'rate_limit_exceeded',
-				__( 'Too many requests. Please wait a moment and try again.', 'authentry' ),
-				[ 'status' => 429 ]
-			);
+		$rate = $this->enforce_bucket( 'register' );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
 		}
 
 		$login_raw   = (string) $request->get_param( 'provisional_login' );
@@ -375,6 +366,11 @@ class Authentry_API {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public function handle_register_verify( \WP_REST_Request $request ) {
+		$rate = $this->enforce_bucket( 'register' );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
+		}
+
 		// Verify nonce.
 		$nonce_check = $this->verify_nonce_required( $request );
 		if ( is_wp_error( $nonce_check ) ) {
@@ -426,14 +422,9 @@ class Authentry_API {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public function handle_auth_challenge( \WP_REST_Request $request ) {
-		// Rate limiting.
-		$ip = $this->auth->get_client_ip();
-		if ( ! $this->auth->check_rate_limit( $ip ) ) {
-			return new \WP_Error(
-				'rate_limit_exceeded',
-				__( 'Too many requests. Please wait a moment and try again.', 'authentry' ),
-				[ 'status' => 429 ]
-			);
+		$rate = $this->enforce_bucket( 'auth_challenge' );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
 		}
 
 		$username_or_email = sanitize_text_field( $request->get_param( 'username_or_email' ) );
@@ -466,6 +457,11 @@ class Authentry_API {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public function handle_auth_verify( \WP_REST_Request $request ) {
+		$rate = $this->enforce_bucket( 'auth_verify' );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
+		}
+
 		// Verify nonce.
 		$nonce_check = $this->verify_nonce( $request );
 		if ( is_wp_error( $nonce_check ) ) {
@@ -511,6 +507,11 @@ class Authentry_API {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public function handle_delete_credential( \WP_REST_Request $request ) {
+		$rate = $this->enforce_bucket( 'manage', 3 );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
+		}
+
 		// Verify nonce.
 		$nonce_check = $this->verify_nonce_required( $request );
 		if ( is_wp_error( $nonce_check ) ) {
@@ -539,6 +540,11 @@ class Authentry_API {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public function handle_rename_credential( \WP_REST_Request $request ) {
+		$rate = $this->enforce_bucket( 'manage', 3 );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
+		}
+
 		// Verify nonce.
 		$nonce_check = $this->verify_nonce_required( $request );
 		if ( is_wp_error( $nonce_check ) ) {
@@ -582,6 +588,11 @@ class Authentry_API {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public function handle_list_credentials( \WP_REST_Request $request ) {
+		$rate = $this->enforce_bucket( 'manage', 3 );
+		if ( is_wp_error( $rate ) ) {
+			return $rate;
+		}
+
 		$user_id     = get_current_user_id();
 		$credentials = $this->auth->get_user_credentials( $user_id );
 		$max         = (int) authentry_get( 'max_passkeys', 5 );
@@ -681,6 +692,78 @@ class Authentry_API {
 	 *
 	 * @param  \WP_Error $error The WP_Error instance.
 	 * @return \WP_Error        WP_Error with status data attached.
+	 */
+	/**
+	 * Enforce a rate-limit bucket and return a WP_Error when exceeded.
+	 *
+	 * Stores retry_after on the error data for {@see maybe_add_retry_after_header()}.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $bucket          Bucket name.
+	 * @param  int    $max_multiplier  Multiplier for the configured max.
+	 * @return true|\WP_Error
+	 */
+	private function enforce_bucket( string $bucket, int $max_multiplier = 1 ) {
+		$result = $this->auth->enforce_rate_limit_bucket( $bucket, $max_multiplier );
+		if ( true === $result ) {
+			return true;
+		}
+
+		$retry = isset( $result['retry_after'] ) ? (int) $result['retry_after'] : 60;
+
+		return new \WP_Error(
+			'rate_limit_exceeded',
+			__( 'Too many requests. Please wait a moment and try again.', 'authentry' ),
+			[
+				'status'      => 429,
+				'retry_after' => $retry,
+			]
+		);
+	}
+
+	/**
+	 * Add Retry-After header when a rate_limit_exceeded error is returned.
+	 *
+	 * @since  1.2.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_HTTP_Response $response Response object.
+	 * @param  \WP_REST_Server   $server   Server instance.
+	 * @param  \WP_REST_Request  $request  Request object.
+	 * @return \WP_HTTP_Response
+	 */
+	public function maybe_add_retry_after_header( $response, $server, $request ) {
+		unset( $server, $request );
+
+		if ( ! ( $response instanceof \WP_REST_Response ) ) {
+			return $response;
+		}
+
+		$data = $response->get_data();
+		if ( ! is_array( $data ) || ( $data['code'] ?? '' ) !== 'rate_limit_exceeded' ) {
+			return $response;
+		}
+
+		$retry = 60;
+		if ( isset( $data['data']['retry_after'] ) ) {
+			$retry = max( 1, (int) $data['data']['retry_after'] );
+		}
+
+		$response->header( 'Retry-After', (string) $retry );
+
+		return $response;
+	}
+
+	/**
+	 * Map a WP_Error to a REST-ready error with an HTTP status.
+	 *
+	 * @since  1.0.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  \WP_Error $error Source error.
+	 * @return \WP_Error
 	 */
 	private function wp_error_to_rest_error( \WP_Error $error ): \WP_Error {
 		$code = $error->get_error_code();

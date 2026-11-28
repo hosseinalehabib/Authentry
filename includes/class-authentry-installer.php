@@ -293,9 +293,42 @@ class Authentry_Installer {
 	 * @return void
 	 */
 	private static function migrate_1_2_0(): void {
-		// Defaults for new keys come from Authentry_Settings::get_defaults_*() merging.
-		// IP-source auto-detection for Cloudflare/proxy sites is applied in a later
-		// commit once the ip_source setting exists (T4).
+		// Preserve Cloudflare visitor IPs for sites that previously trusted CF headers.
+		$remote = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
+		$cf     = isset( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ) : '';
+
+		if ( '' === $cf || '' === $remote ) {
+			return;
+		}
+
+		$file = AUTHENTRY_PLUGIN_DIR . 'includes/data/cloudflare-ips.php';
+		if ( file_exists( $file ) ) {
+			require_once $file;
+		}
+
+		// Static CIDR helper lives on Authentry_Auth (may run before authentry_init).
+		if ( ! class_exists( 'Authentry_Auth', false ) ) {
+			require_once AUTHENTRY_PLUGIN_DIR . 'includes/class-authentry-auth.php';
+		}
+
+		$cidrs = function_exists( 'authentry_get_cloudflare_ip_ranges' ) ? authentry_get_cloudflare_ip_ranges() : [];
+		if ( empty( $cidrs ) || ! Authentry_Auth::ip_in_cidrs( $remote, $cidrs ) ) {
+			return;
+		}
+
+		$option = get_option( Authentry_Settings::OPTION_SECURITY, [] );
+		if ( ! is_array( $option ) ) {
+			$option = [];
+		}
+
+		// Only auto-set when the admin has never chosen an IP source.
+		if ( ! empty( $option['ip_source'] ) && 'remote_addr' !== $option['ip_source'] ) {
+			return;
+		}
+
+		$option['ip_source'] = 'cloudflare';
+		update_option( Authentry_Settings::OPTION_SECURITY, $option, false );
+		Authentry_Settings::bust_group_cache( Authentry_Settings::GROUP_SECURITY );
 	}
 }
 
