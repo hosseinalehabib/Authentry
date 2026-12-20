@@ -263,6 +263,7 @@ class Authentry_Settings {
 			'primary_color'              => '#2271b1',
 			'redirect_url'               => home_url( '/' ),
 			'enable_usernameless_login'  => '1',
+			'enable_conditional_ui'      => '1',
 			'button_text'                => 'Sign in with Passkey',
 			'register_button_text'       => 'Add a passkey',
 			'button_position'            => 'after',
@@ -400,6 +401,7 @@ class Authentry_Settings {
 			$values['primary_color']             = sanitize_hex_color( (string) ( $values['primary_color'] ?? '' ) ) ?: '#2271b1';
 			$values['redirect_url']              = authentry_safe_redirect_url( (string) ( $values['redirect_url'] ?? '' ), home_url( '/' ) );
 			$values['enable_usernameless_login'] = self::sanitize_checkbox_value( $values['enable_usernameless_login'] ?? '0' );
+			$values['enable_conditional_ui']     = self::sanitize_checkbox_value( $values['enable_conditional_ui'] ?? '0' );
 			$values['button_text']               = sanitize_text_field( (string) ( $values['button_text'] ?? '' ) );
 			$values['register_button_text']      = sanitize_text_field( (string) ( $values['register_button_text'] ?? '' ) );
 			$values['button_position']           = self::sanitize_button_position( (string) ( $values['button_position'] ?? 'after' ) );

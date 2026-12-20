@@ -362,6 +362,7 @@ class Authentry {
 			'currentUserId'=> (int) get_current_user_id(),
 			'redirectUrl'  => esc_url( authentry_safe_redirect_url( (string) authentry_get( 'redirect_url', home_url( '/' ) ) ) ),
 			'enableUsernamelessLogin' => '1' === authentry_get( 'enable_usernameless_login', '1' ),
+			'enableConditionalUi' => '1' === authentry_get( 'enable_conditional_ui', '1' ) && '1' === authentry_get( 'enable_usernameless_login', '1' ),
 			'buttonText'   => authentry_get_button_text(),
 			'registerButtonText' => authentry_get_register_button_text(),
 			'primaryColor' => $primary_safe,

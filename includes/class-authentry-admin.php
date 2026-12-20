@@ -700,6 +700,14 @@ class Authentry_Admin {
 				'description' => __( 'Allows discoverable credentials: users can start sign-in with only a passkey when the browser supports it, instead of entering a username first.', 'authentry' ),
 			],
 			[
+				'key'         => 'enable_conditional_ui',
+				'group'       => Authentry_Settings::GROUP_PUBLIC,
+				'label'       => __( 'Suggest passkeys in the username field', 'authentry' ),
+				'type'        => 'checkbox',
+				'default'     => '1',
+				'description' => __( 'The browser lists saved passkeys in the username autofill on login forms. Requires usernameless login.', 'authentry' ),
+			],
+			[
 				'key'         => 'enable_register_form',
 				'group'       => Authentry_Settings::GROUP_FEATURES,
 				'label'       => __( 'Enable on WordPress registration form', 'authentry' ),

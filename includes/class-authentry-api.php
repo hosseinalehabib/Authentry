@@ -146,6 +146,12 @@ class Authentry_API {
 						'type'              => 'string',
 						'sanitize_callback' => 'sanitize_text_field',
 					],
+					// Set by username-field suggestions; selects a separate rate-limit bucket.
+					'mode'              => [
+						'required' => false,
+						'type'     => 'string',
+						'enum'     => [ 'conditional' ],
+					],
 				],
 			]
 		);
@@ -456,12 +462,17 @@ class Authentry_API {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public function handle_auth_challenge( \WP_REST_Request $request ) {
-		$rate = $this->enforce_bucket( 'auth_challenge' );
+		// Page loads must not use up the sign-in button's limit.
+		$is_conditional = 'conditional' === $request->get_param( 'mode' );
+		$rate           = $is_conditional
+			? $this->enforce_bucket( 'auth_conditional', 2 )
+			: $this->enforce_bucket( 'auth_challenge' );
 		if ( is_wp_error( $rate ) ) {
 			return $rate;
 		}
 
-		$username_or_email = sanitize_text_field( $request->get_param( 'username_or_email' ) );
+		// Conditional requests are always usernameless, so the extra bucket cannot be used to probe accounts.
+		$username_or_email = $is_conditional ? '' : sanitize_text_field( $request->get_param( 'username_or_email' ) );
 		$usernameless_on   = '1' === authentry_get( 'enable_usernameless_login', '1' );
 
 		if ( empty( $username_or_email ) && ! $usernameless_on ) {
