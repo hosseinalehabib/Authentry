@@ -2312,6 +2312,11 @@ add_filter( 'authentry_debug_log', function( $enabled ) {
     return $enabled;
 }, 10, 1 );
 
+// Add or change the provider names used to name new passkeys (AAGUID => name).
+add_filter( 'authentry_aaguid_catalog', function( $catalog ) {
+    return $catalog;
+}, 10, 1 );
+
 // Render the reminder inside a custom member panel or template.
 do_action( 'authentry_render_passkey_reminder', [
     'context' => 'member-dashboard',
@@ -2469,7 +2474,7 @@ AUTHENTRY_INTEGRATION_LIFECYCLE;
 							<td>POST</td>
 							<td><code>/wp-json/authentry/v1/auth/verify</code></td>
 							<td><?php esc_html_e( 'Public', 'authentry' ); ?></td>
-							<td><?php esc_html_e( 'Verify authentication and create a session', 'authentry' ); ?></td>
+							<td><?php esc_html_e( 'Verify authentication and create a session. Optional: remember (boolean; used when the Keep users signed in setting follows the checkbox) and redirect_to (same-site URL).', 'authentry' ); ?></td>
 						</tr>
 						<tr>
 							<td>GET</td>
@@ -2497,6 +2502,12 @@ AUTHENTRY_INTEGRATION_LIFECYCLE;
 						</tr>
 					</tbody>
 				</table>
+			</div>
+
+			<div class="authentry-info-card">
+				<h2><?php esc_html_e( 'JavaScript API', 'authentry' ); ?></h2>
+				<p><?php esc_html_e( 'Starts a passkey sign-in from your own script. Both options are optional.', 'authentry' ); ?></p>
+				<pre class="authentry-code-block"><?php echo esc_html( "Authentry.authenticate( username, { remember: true, redirect: '/my-account/' } );" ); ?></pre>
 			</div>
 		</div>
 		<?php

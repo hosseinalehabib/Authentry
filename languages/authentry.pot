@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Authentry\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-28 13:01+0000\n"
+"POT-Creation-Date: 2026-12-20 10:31+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -11,6 +11,9 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "X-Domain: authentry\n"
+
+msgid "\"Follow the Remember Me box\" needs a login form with that checkbox; passkey buttons without one end the session when the browser closes."
+msgstr ""
 
 msgid "%1$d of %2$d passkeys registered."
 msgstr ""
@@ -37,6 +40,9 @@ msgid "Allowed roles for passkey registration"
 msgstr ""
 
 msgid "Allows discoverable credentials: users can start sign-in with only a passkey when the browser supports it, instead of entering a username first."
+msgstr ""
+
+msgid "Already have an account?"
 msgstr ""
 
 msgid "Always show until a passkey is added"
@@ -117,10 +123,10 @@ msgstr ""
 msgid "Detailed login error messages"
 msgstr ""
 
-msgid "Device Name"
+msgid "Device name"
 msgstr ""
 
-msgid "Device name"
+msgid "Device Name"
 msgstr ""
 
 msgid "Device name is required."
@@ -139,6 +145,9 @@ msgid "Fires when do_action( 'authentry_render_button' ) runs in a theme templat
 msgstr ""
 
 msgid "Fixed window length for rate limiting. Counters reset when the window rolls over."
+msgstr ""
+
+msgid "Follow the Remember Me box"
 msgstr ""
 
 msgid "For sign-in and register shortcodes, style may be default, outline, or ghost (same as Appearance)."
@@ -195,6 +204,12 @@ msgstr ""
 msgid "Invalid user."
 msgstr ""
 
+msgid "JavaScript API"
+msgstr ""
+
+msgid "Keep users signed in after passkey login"
+msgstr ""
+
 msgid "Last Used"
 msgstr ""
 
@@ -225,9 +240,6 @@ msgstr ""
 msgid "My Account passkeys placement"
 msgstr ""
 
-msgid "My Device"
-msgstr ""
-
 msgid "Never"
 msgstr ""
 
@@ -238,6 +250,9 @@ msgid "No passkey is registered for \"%s\". Sign in with your password or use th
 msgstr ""
 
 msgid "No passkeys registered yet."
+msgstr ""
+
+msgid "Offers passkey sign-in to guests at checkout. Shown only when WooCommerce allows logging in during checkout (WooCommerce > Settings > Accounts)."
 msgstr ""
 
 msgid "One IP or CIDR per line (IPv4 or IPv6). Required when Client IP source is X-Forwarded-For or X-Real-IP. REMOTE_ADDR must match a trusted proxy before those headers are used."
@@ -465,10 +480,19 @@ msgstr ""
 msgid "Stored public key is malformed."
 msgstr ""
 
+msgid "Synced"
+msgstr ""
+
+msgid "The browser lists saved passkeys in the username autofill on login forms. Requires usernameless login."
+msgstr ""
+
 msgid "The plugin registers its stylesheet and script on this hook. The register shortcode may fire it when output is built after the normal enqueue point; you can call it from custom code for the same effect."
 msgstr ""
 
 msgid "this account"
+msgstr ""
+
+msgid "This device only"
 msgstr ""
 
 msgid "This passkey does not match \"%s\". Use the username or email for the account that owns this passkey."
