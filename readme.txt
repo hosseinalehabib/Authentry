@@ -400,6 +400,7 @@ Disable **Enable on WordPress login form** under **Authentry > General** if you 
 
 = 1.2.0 =
 **Security**
+
 * Passkey login now runs the standard WordPress login checks, so lockouts, banned or spam users, and accounts pending approval from other plugins are respected. New setting: Security > Respect lockouts and account approval from other plugins (on by default).
 * Failed passkey attempts on a known account are reported to `wp_login_failed`, so lockout plugins count them.
 * A passkey login satisfies Two Factor and WP 2FA instead of breaking on their second step.
@@ -412,6 +413,7 @@ Disable **Enable on WordPress login form** under **Authentry > General** if you 
 * Debug logging only runs when `WP_DEBUG_LOG` is on and never writes secrets.
 
 **Fixes**
+
 * Passkeys created on the WordPress or WooCommerce registration form are now linked to the account correctly. Existing ones are repaired automatically the next time the user signs in.
 * WebAuthn creation and request options now come from the server, and a device that already has a passkey for the account can't register a second one.
 * Administrators can view, rename, delete, or remove all passkeys on another user's profile. The "Add passkey" button only shows on your own profile.
@@ -421,6 +423,7 @@ Disable **Enable on WordPress login form** under **Authentry > General** if you 
 * Uninstall with "Remove all data" also removes Authentry user meta.
 
 **Developers**
+
 * New filters: `authentry_authenticate_user`, `authentry_passkey_satisfies_2fa`, `authentry_client_ip`, `authentry_rate_limit`, `authentry_allowed_origins`, `authentry_can_manage_user_passkeys`, `authentry_debug_log`.
 * New actions: `authentry_passkey_registered`, `authentry_passkey_renamed`, `authentry_passkey_deleted`, `authentry_login_success`, `authentry_login_failed`, `authentry_rate_limited`.
 * New REST route: `DELETE /wp-json/authentry/v1/credentials?user_id=` (remove all passkeys for a user). The credential list, rename, and delete routes accept an optional `user_id` for administrators.
