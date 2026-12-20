@@ -390,8 +390,6 @@ class Authentry {
 				'confirmDelete'     => esc_html__( 'Are you sure you want to delete this passkey?', 'authentry' ),
 				'deleteSuccess'     => esc_html__( 'Passkey deleted successfully.', 'authentry' ),
 				'renameSuccess'     => esc_html__( 'Passkey renamed successfully.', 'authentry' ),
-				'enterDeviceName'   => esc_html__( 'Enter a name for this passkey:', 'authentry' ),
-				'defaultDeviceName' => esc_html__( 'My Device', 'authentry' ),
 				'cancel'            => esc_html__( 'Cancel', 'authentry' ),
 				'processCancelled'  => esc_html__( 'Process cancelled.', 'authentry' ),
 				'signupPasskeyReady' => esc_html__( 'Passkey ready. Submit the form to finish creating your account.', 'authentry' ),

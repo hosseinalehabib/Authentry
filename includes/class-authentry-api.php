@@ -96,7 +96,7 @@ class Authentry_API {
 						'required'          => false,
 						'type'              => 'string',
 						'sanitize_callback' => 'sanitize_text_field',
-						'default'           => 'My Device',
+						'default'           => '',
 					],
 					'session_token' => [
 						'required' => true,
@@ -413,11 +413,6 @@ class Authentry_API {
 		$credential    = $request->get_param( 'credential' );
 		$session_token = $this->auth->sanitize_challenge_session_token( (string) ( $request->get_param( 'session_token' ) ?? '' ) );
 		$device_name   = sanitize_text_field( $request->get_param( 'device_name' ) ?: '' );
-
-		// Auto-detect device name if not provided.
-		if ( empty( $device_name ) ) {
-			$device_name = $this->auth->detect_device_name();
-		}
 
 		if ( ! is_array( $credential ) ) {
 			return new \WP_Error(

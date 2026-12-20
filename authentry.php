@@ -656,6 +656,7 @@ function authentry_init(): void {
 		'class-authentry-installer.php',
 		'class-authentry-cbor.php',
 		'class-authentry-crypto.php',
+		'class-authentry-authenticator-catalog.php',
 		'class-authentry-auth.php',
 		'class-authentry-api.php',
 		'class-authentry-admin.php',

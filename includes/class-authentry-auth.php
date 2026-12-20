@@ -448,7 +448,7 @@ class Authentry_Auth {
 
 			$device_name = sanitize_text_field( $device_name );
 			if ( empty( $device_name ) ) {
-				$device_name = __( 'My Device', 'authentry' );
+				$device_name = $this->default_device_name( $aaguid );
 			}
 
 			// Optional authenticator metadata (client input). Older cached JS sends none of it.
@@ -2366,6 +2366,21 @@ class Authentry_Auth {
 			? authentry_get_cloudflare_ip_ranges()
 			: [];
 		return $cidrs;
+	}
+
+	/**
+	 * Automatic passkey name: the provider name when known, otherwise the device and browser.
+	 *
+	 * @since  1.3.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $aaguid Formatted AAGUID.
+	 * @return string         Passkey name.
+	 */
+	private function default_device_name( string $aaguid ): string {
+		$name = sanitize_text_field( Authentry_Authenticator_Catalog::get_name( $aaguid ) );
+
+		return '' !== $name ? $name : $this->detect_device_name();
 	}
 
 	/**

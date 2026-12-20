@@ -299,17 +299,6 @@
 			const provisionalLogin   = loginVal;
 			const provisionalDisplay = loginVal || emailLocal || emailVal || 'user';
 
-			const deviceName = window.prompt(
-				i18n.enterDeviceName || 'Enter a name for this passkey:',
-				i18n.defaultDeviceName || 'My Device'
-			);
-
-			if ( deviceName === null ) {
-				return;
-			}
-
-			const deviceNameFinal = deviceName.trim() || ( i18n.defaultDeviceName || 'My Device' );
-
 			const challengeData = await Authentry.apiFetch( apiUrl + '/register/signup-challenge', 'POST', {
 				provisional_login:   provisionalLogin,
 				provisional_display: provisionalDisplay,
@@ -365,7 +354,8 @@
 				tokenField.value = challengeData.session_token;
 			}
 			if ( deviceField ) {
-				deviceField.value = deviceNameFinal;
+				// Empty: the server names the passkey.
+				deviceField.value = '';
 			}
 		},
 
@@ -1240,22 +1230,13 @@
 				} );
 
 				btn.addEventListener( 'click', async function () {
-					const deviceName = window.prompt(
-						i18n.enterDeviceName || 'Enter a name for this passkey:',
-						i18n.defaultDeviceName || 'My Device'
-					);
-
-					if ( deviceName === null ) {
-						return;
-					}
-
 					Authentry._setButtonLoading( btn, true );
 					if ( msgEl ) {
 						Authentry.showMessage( msgEl, 'loading', i18n.registering || 'Follow your device prompt…' );
 					}
 
 					try {
-						await Authentry.register( deviceName.trim() || ( i18n.defaultDeviceName || 'My Device' ) );
+						await Authentry.register( '' );
 						if ( msgEl ) {
 							Authentry.showMessage( msgEl, 'success', i18n.registerSuccess || 'Passkey registered successfully!' );
 						}
@@ -1414,20 +1395,11 @@
 			const registerBtn = document.getElementById( 'authentry-register-new' );
 			if ( registerBtn ) {
 				registerBtn.addEventListener( 'click', async function () {
-					const deviceName = window.prompt(
-						i18n.enterDeviceName || 'Enter a name for this passkey:',
-						i18n.defaultDeviceName || 'My Device'
-					);
-
-					if ( deviceName === null ) {
-						return; // User cancelled.
-					}
-
 					Authentry._setButtonLoading( registerBtn, true );
 					if ( msgEl ) Authentry.showMessage( msgEl, 'loading', i18n.registering || 'Follow your device prompt…' );
 
 					try {
-						await Authentry.register( deviceName.trim() || ( i18n.defaultDeviceName || 'My Device' ) );
+						await Authentry.register( '' );
 						if ( msgEl ) Authentry.showMessage( msgEl, 'success', i18n.registerSuccess || 'Passkey registered successfully!' );
 						// Reload the page to show updated table.
 						setTimeout( function () { window.location.reload(); }, 1500 );
