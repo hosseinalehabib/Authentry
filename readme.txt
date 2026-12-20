@@ -342,11 +342,11 @@ WooCommerce-specific options only appear when WooCommerce is active.
 
 = ✨ Why does my browser suggest a passkey in the username field? =
 
-When **Authentry > General > Passkey suggestions in the username field** and usernameless login are both on, browsers that support it list your saved passkeys in the autofill menu of the username field. Picking one signs you in without clicking the button. Turn the setting off if you do not want the suggestions.
+When **Authentry > General > Suggest passkeys in the username field** and usernameless login are both on, browsers that support it list your saved passkeys in the autofill menu of the username field. Picking one signs you in without clicking the button. Turn the setting off if you do not want the suggestions.
 
 = 🧾 How do I show passkey login at checkout? =
 
-Turn on WooCommerce's own option that lets customers log in during checkout (**WooCommerce > Settings > Accounts & Privacy**), and keep **Authentry > General > Passkey sign-in at checkout** on. Guests then see the passkey button on both the block and the classic checkout, and return to checkout with their cart after signing in. Guest checkout keeps working.
+Turn on WooCommerce's own option that lets customers log in during checkout (**WooCommerce > Settings > Accounts & Privacy**), and keep **Authentry > General > Enable on WooCommerce checkout** on. Guests then see the passkey button on both the block and the classic checkout, and return to checkout with their cart after signing in. Guest checkout keeps working.
 
 = 🛡️ Is it safe? How is replay attack protection handled? =
 
