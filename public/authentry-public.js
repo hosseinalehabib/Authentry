@@ -113,10 +113,14 @@
 		 */
 		_buildCreateOptions: function ( challengeData, userIdBuffer ) {
 			const excludeCredentials = ( challengeData.excludeCredentials || [] ).map( function ( cred ) {
-				return {
+				const descriptor = {
 					id:   Authentry.base64urlToBuffer( cred.id ),
 					type: cred.type || 'public-key',
 				};
+				if ( Array.isArray( cred.transports ) && cred.transports.length ) {
+					descriptor.transports = cred.transports;
+				}
+				return descriptor;
 			} );
 
 			const authenticatorSelection = challengeData.authenticatorSelection || {
@@ -252,9 +256,11 @@
 				id:    credential.id,
 				rawId: Authentry.bufferToBase64url( credential.rawId ),
 				type:  credential.type,
+				authenticatorAttachment: credential.authenticatorAttachment || '',
 				response: {
 					clientDataJSON:    Authentry.bufferToBase64url( credential.response.clientDataJSON ),
 					attestationObject: Authentry.bufferToBase64url( credential.response.attestationObject ),
+					transports:        ( typeof credential.response.getTransports === 'function' ) ? credential.response.getTransports() : [],
 				},
 			};
 
@@ -340,9 +346,11 @@
 				id:    credential.id,
 				rawId: Authentry.bufferToBase64url( credential.rawId ),
 				type:  credential.type,
+				authenticatorAttachment: credential.authenticatorAttachment || '',
 				response: {
 					clientDataJSON:    Authentry.bufferToBase64url( credential.response.clientDataJSON ),
 					attestationObject: Authentry.bufferToBase64url( credential.response.attestationObject ),
+					transports:        ( typeof credential.response.getTransports === 'function' ) ? credential.response.getTransports() : [],
 				},
 			};
 

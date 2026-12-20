@@ -643,11 +643,15 @@ class Authentry_API {
 		$safe = array_map(
 			function ( $row ) {
 				return [
-					'id'           => (int) $row['id'],
-					'device_name'  => (string) $row['device_name'],
-					'aaguid'       => (string) $row['aaguid'],
-					'created_at'   => (string) $row['created_at'],
-					'last_used_at' => (string) $row['last_used_at'],
+					'id'              => (int) $row['id'],
+					'device_name'     => (string) $row['device_name'],
+					'aaguid'          => (string) $row['aaguid'],
+					'created_at'      => (string) $row['created_at'],
+					'last_used_at'    => (string) $row['last_used_at'],
+					'transports'      => '' === (string) $row['transports'] ? [] : explode( ',', (string) $row['transports'] ),
+					'backup_eligible' => (bool) (int) $row['backup_eligible'],
+					'synced'          => (bool) (int) $row['backup_state'],
+					'attachment'      => (string) $row['authenticator_attachment'],
 				];
 			},
 			$credentials
@@ -923,6 +927,7 @@ class Authentry_API {
 			'invalid_auth_data'     => 400,
 			'invalid_public_key'    => 400,
 			'invalid_credential'    => 400,
+			'invalid_backup_flags'  => 400,
 			'missing_credential_id' => 400,
 			'missing_username'      => 400,
 			'duplicate_credential'  => 409,

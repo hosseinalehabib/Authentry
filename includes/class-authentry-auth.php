@@ -136,10 +136,17 @@ class Authentry_Auth {
 		// Exclude existing credentials so the same authenticator cannot register twice.
 		$exclude = [];
 		foreach ( $this->get_user_credentials( $user_id ) as $cred_row ) {
-			$exclude[] = [
+			$entry = [
 				'id'   => (string) $cred_row['credential_id'],
 				'type' => 'public-key',
 			];
+
+			$stored_transports = $this->sanitize_transports( explode( ',', (string) ( $cred_row['transports'] ?? '' ) ) );
+			if ( ! empty( $stored_transports ) ) {
+				$entry['transports'] = $stored_transports;
+			}
+
+			$exclude[] = $entry;
 		}
 
 		$options = [
@@ -272,6 +279,32 @@ class Authentry_Auth {
 		 * @param array $options Creation options for the signup form flow.
 		 */
 		return apply_filters( 'authentry_signup_creation_options', $options );
+	}
+
+	/**
+	 * Reduce a list of authenticator transports to the known values, without duplicates.
+	 *
+	 * @since  1.3.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  mixed $transports Untrusted transports list.
+	 * @return string[]          Known transport strings.
+	 */
+	private function sanitize_transports( $transports ): array {
+		if ( ! is_array( $transports ) ) {
+			return [];
+		}
+
+		$allowed = [ 'usb', 'nfc', 'ble', 'internal', 'hybrid', 'smart-card' ];
+		$clean   = [];
+
+		foreach ( $transports as $transport ) {
+			if ( is_string( $transport ) && in_array( $transport, $allowed, true ) && ! in_array( $transport, $clean, true ) ) {
+				$clean[] = $transport;
+			}
+		}
+
+		return $clean;
 	}
 
 	/**
@@ -418,19 +451,36 @@ class Authentry_Auth {
 				$device_name = __( 'My Device', 'authentry' );
 			}
 
+			// Optional authenticator metadata (client input). Older cached JS sends none of it.
+			$transports = implode( ',', $this->sanitize_transports( $credential['response']['transports'] ?? [] ) );
+			$attachment = $credential['authenticatorAttachment'] ?? '';
+			if ( ! in_array( $attachment, [ 'platform', 'cross-platform' ], true ) ) {
+				$attachment = '';
+			}
+
+			$backup_eligible = (bool) ( $parsed['flags'] & 0x08 );
+			$backup_state    = (bool) ( $parsed['flags'] & 0x10 );
+			if ( $backup_state && ! $backup_eligible ) {
+				return new \WP_Error( 'invalid_backup_flags', __( 'Invalid authenticator backup flags.', 'authentry' ) );
+			}
+
 			$inserted = $wpdb->insert(
 				$wpdb->prefix . 'authentry_credentials',
 				[
-					'user_id'       => $user_id,
-					'credential_id' => $credential_id_b64,
-					'public_key'    => $public_key,
-					'sign_count'    => $parsed['sign_count'],
-					'device_name'   => $device_name,
-					'aaguid'        => $aaguid,
-					'created_at'    => current_time( 'mysql', true ),
-					'last_used_at'  => current_time( 'mysql', true ),
+					'user_id'                  => $user_id,
+					'credential_id'            => $credential_id_b64,
+					'public_key'               => $public_key,
+					'sign_count'               => $parsed['sign_count'],
+					'device_name'              => $device_name,
+					'aaguid'                   => $aaguid,
+					'transports'               => $transports,
+					'backup_eligible'          => (int) $backup_eligible,
+					'backup_state'             => (int) $backup_state,
+					'authenticator_attachment' => $attachment,
+					'created_at'               => current_time( 'mysql', true ),
+					'last_used_at'             => current_time( 'mysql', true ),
 				],
-				[ '%d', '%s', '%s', '%d', '%s', '%s', '%s', '%s' ]
+				[ '%d', '%s', '%s', '%d', '%s', '%s', '%s', '%d', '%d', '%s', '%s', '%s' ]
 			);
 
 			if ( false === $inserted ) {
@@ -1025,18 +1075,21 @@ class Authentry_Auth {
 			}
 
 			// ----------------------------------------------------------------
-			// 12. Update sign_count and last_used_at in DB.
+			// 12. Update sign_count, last_used_at and backup flags in DB.
 			// ----------------------------------------------------------------
 			// Counter update happens before policy checks: the assertion was valid
 			// even when a lockout / approval plugin later refuses the login.
 			$wpdb->update(
 				$wpdb->prefix . 'authentry_credentials',
 				[
-					'sign_count'   => $new_sign_count,
-					'last_used_at' => current_time( 'mysql', true ),
+					'sign_count'      => $new_sign_count,
+					'last_used_at'    => current_time( 'mysql', true ),
+					// Rows registered before 1.3.0 hold 0, so both backup flags are refreshed here.
+					'backup_eligible' => ( $flags & 0x08 ) ? 1 : 0,
+					'backup_state'    => ( $flags & 0x10 ) ? 1 : 0,
 				],
 				[ 'id' => (int) $row['id'] ],
-				[ '%d', '%s' ],
+				[ '%d', '%s', '%d', '%d' ],
 				[ '%d' ]
 			);
 
@@ -1308,7 +1361,7 @@ class Authentry_Auth {
 
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT id, credential_id, device_name, aaguid, created_at, last_used_at
+				"SELECT id, credential_id, device_name, aaguid, transports, backup_eligible, backup_state, authenticator_attachment, created_at, last_used_at
 				 FROM {$wpdb->prefix}authentry_credentials
 				 WHERE user_id = %d
 				 ORDER BY created_at DESC",
