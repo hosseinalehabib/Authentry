@@ -722,6 +722,7 @@
 		_visitorUiRootSelectors: [
 			'#authentry-login-wrap',
 			'#authentry-wc-login-wrap',
+			'.authentry-checkout-banner',
 			'#authentry-register-ui',
 			'#authentry-profile',
 			'[data-authentry-register-shortcode="1"]',

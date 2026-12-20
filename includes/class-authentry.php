@@ -233,6 +233,10 @@ class Authentry {
 			return true;
 		}
 
+		if ( Authentry_WooCommerce::is_checkout_login_enabled() ) {
+			return true;
+		}
+
 		if ( class_exists( 'WooCommerce' ) && function_exists( 'is_account_page' ) && is_account_page() ) {
 			if ( '1' === authentry_get( 'enable_wc_login', '1' ) ) {
 				return true;

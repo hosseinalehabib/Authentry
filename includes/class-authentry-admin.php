@@ -734,6 +734,15 @@ class Authentry_Admin {
 				'description' => __( 'Shows passkey registration on the WooCommerce customer registration form when account creation is enabled.', 'authentry' ),
 			],
 			[
+				'key'         => 'enable_wc_checkout',
+				'group'       => Authentry_Settings::GROUP_FEATURES,
+				'label'       => __( 'Enable on WooCommerce checkout', 'authentry' ),
+				'type'        => 'checkbox',
+				'default'     => '1',
+				'condition'   => 'woocommerce_active',
+				'description' => __( 'Offers passkey sign-in to guests at checkout. Shown only when WooCommerce allows logging in during checkout (WooCommerce > Settings > Accounts).', 'authentry' ),
+			],
+			[
 				'key'         => 'enable_wc_passkeys_endpoint',
 				'group'       => Authentry_Settings::GROUP_FEATURES,
 				'label'       => __( 'Show passkeys in WooCommerce My Account', 'authentry' ),
