@@ -173,6 +173,13 @@ class Authentry_API {
 						'type'     => 'boolean',
 						'default'  => false,
 					],
+					'redirect_to'   => [
+						'required'          => false,
+						'type'              => 'string',
+						'sanitize_callback' => static function ( $value ) {
+							return is_string( $value ) ? esc_url_raw( $value ) : '';
+						},
+					],
 				],
 			]
 		);
@@ -523,7 +530,9 @@ class Authentry_API {
 			);
 		}
 
-		$result = $this->auth->verify_authentication( $credential, $session_token, $remember );
+		$redirect_to = (string) ( $request->get_param( 'redirect_to' ) ?? '' );
+
+		$result = $this->auth->verify_authentication( $credential, $session_token, $remember, $redirect_to );
 
 		if ( is_wp_error( $result ) ) {
 			return $this->wp_error_to_rest_error( $result );

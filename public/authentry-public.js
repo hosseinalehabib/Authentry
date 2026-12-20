@@ -420,7 +420,7 @@
 		 * @author  Hossein <hi@hossein.uk>
 		 *
 		 * @param   {string} usernameOrEmail - The user's login or email (optional in usernameless mode).
-		 * @param   {object} [options]       - { remember: boolean }.
+		 * @param   {object} [options]       - { remember: boolean, redirect: string }.
 		 * @returns {Promise<object>} Server response with redirect_url.
 		 */
 		authenticate: async function ( usernameOrEmail, options ) {
@@ -489,11 +489,16 @@
 			};
 
 			// Step 4: Verify on server.
-			const result = await Authentry.apiFetch( apiUrl + '/auth/verify', 'POST', {
+			const verifyPayload = {
 				credential:    credentialData,
 				session_token: challengeData.session_token,
 				remember:      !! options.remember,
-			} );
+			};
+			// Only a request: the server validates it and returns the URL to navigate to.
+			if ( options.redirect ) {
+				verifyPayload.redirect_to = String( options.redirect );
+			}
+			const result = await Authentry.apiFetch( apiUrl + '/auth/verify', 'POST', verifyPayload );
 
 			// Step 5: Redirect on success.
 			if ( result.success && result.redirect_url ) {
@@ -1146,7 +1151,7 @@
 				try {
 					if ( usernamelessEnabled && ! usernameOrEmail ) {
 						try {
-							await Authentry.authenticate( '', { remember: Authentry._isRememberChecked( btn ) } );
+							await Authentry.authenticate( '', { remember: Authentry._isRememberChecked( btn ), redirect: btn.getAttribute( 'data-redirect' ) || '' } );
 							if ( msgWrap ) {
 								Authentry.showMessage( msgWrap, 'success', i18n.success || 'Success! Redirecting…' );
 							}
@@ -1182,7 +1187,7 @@
 						}
 					}
 
-					await Authentry.authenticate( usernameOrEmail, { remember: Authentry._isRememberChecked( btn ) } );
+					await Authentry.authenticate( usernameOrEmail, { remember: Authentry._isRememberChecked( btn ), redirect: btn.getAttribute( 'data-redirect' ) || '' } );
 					if ( msgWrap ) {
 						Authentry.showMessage( msgWrap, 'success', i18n.success || 'Success! Redirecting…' );
 					}

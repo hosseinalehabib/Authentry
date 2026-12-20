@@ -738,11 +738,12 @@ class Authentry_Auth {
 	 * @param  array  $credential    PublicKeyCredential JSON from client.
 	 * @param  string $session_token Session token for challenge lookup.
 	 * @param  bool   $remember      Whether to set a persistent auth cookie.
+	 * @param  string $redirect_to   Optional same-site URL requested by the login button.
 	 * @return array|\WP_Error       { success, redirect_url } or WP_Error.
 	 */
-	public function verify_authentication( array $credential, string $session_token, bool $remember = false ) {
+	public function verify_authentication( array $credential, string $session_token, bool $remember = false, string $redirect_to = '' ) {
 		$resolved_user_id = 0;
-		$result           = $this->verify_authentication_attempt( $credential, $session_token, $remember, $resolved_user_id );
+		$result           = $this->verify_authentication_attempt( $credential, $session_token, $remember, $resolved_user_id, $redirect_to );
 
 		if ( is_wp_error( $result ) ) {
 			/**
@@ -777,9 +778,10 @@ class Authentry_Auth {
 	 * @param  string $session_token    Session token for challenge lookup.
 	 * @param  bool   $remember         Whether to set a persistent auth cookie.
 	 * @param  int    $resolved_user_id Set to the known user ID when available.
+	 * @param  string $redirect_to      Optional requested redirect URL.
 	 * @return array|\WP_Error          { success, redirect_url } or WP_Error.
 	 */
-	private function verify_authentication_attempt( array $credential, string $session_token, bool $remember, int &$resolved_user_id ) {
+	private function verify_authentication_attempt( array $credential, string $session_token, bool $remember, int &$resolved_user_id, string $redirect_to = '' ) {
 		try {
 			// ----------------------------------------------------------------
 			// 1. Retrieve and validate challenge transient.
@@ -1138,6 +1140,10 @@ class Authentry_Auth {
 				set_transient( 'authentry_passkey_login_' . $user_id, '1', MINUTE_IN_SECONDS );
 
 				$redirect_url = authentry_get( 'redirect_url', home_url( '/' ) );
+				if ( '' !== $redirect_to ) {
+					// Off-site or invalid URLs fall back to the global setting (prevents open redirects).
+					$redirect_url = authentry_safe_redirect_url( $redirect_to, (string) $redirect_url );
+				}
 
 				/**
 				 * Filter the redirect URL after successful passkey login.
