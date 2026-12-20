@@ -499,6 +499,14 @@ class Authentry_API {
 		$session_token = $this->auth->sanitize_challenge_session_token( (string) ( $request->get_param( 'session_token' ) ?? '' ) );
 		$remember      = (bool) $request->get_param( 'remember' );
 
+		// "always" and "never" are decided by the server, whatever the client sends.
+		$remember_mode = authentry_get( 'passkey_remember_me', 'checkbox' );
+		if ( 'always' === $remember_mode ) {
+			$remember = true;
+		} elseif ( 'never' === $remember_mode ) {
+			$remember = false;
+		}
+
 		if ( ! is_array( $credential ) ) {
 			return new \WP_Error(
 				'invalid_credential',

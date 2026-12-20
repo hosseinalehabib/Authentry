@@ -752,6 +752,14 @@ class Authentry_Admin {
 				'description' => __( 'Full URL where users land after a successful passkey login. Defaults to your site home page; use My Account, a member area, or any valid URL on this site.', 'authentry' ),
 			],
 			[
+				'key'         => 'passkey_remember_me',
+				'group'       => Authentry_Settings::GROUP_FEATURES,
+				'label'       => __( 'Keep users signed in after passkey login', 'authentry' ),
+				'type'        => 'passkey_remember_me',
+				'default'     => 'checkbox',
+				'description' => __( '"Follow the Remember Me box" needs a login form with that checkbox; passkey buttons without one end the session when the browser closes.', 'authentry' ),
+			],
+			[
 				'key'         => 'enable_passkey_reminder',
 				'group'       => Authentry_Settings::GROUP_FEATURES,
 				'label'       => __( 'Remind users without a passkey', 'authentry' ),
@@ -1775,6 +1783,49 @@ class Authentry_Admin {
 		];
 
 		echo '<div class="authentry-radio-group" role="radiogroup" aria-label="' . esc_attr__( 'My Account passkeys placement', 'authentry' ) . '">';
+
+		foreach ( $options as $key => $label ) {
+			$input_id = $id . '-' . $key;
+			echo '<label class="authentry-field-choice authentry-field-choice--radio" for="' . esc_attr( $input_id ) . '">';
+			printf(
+				'<input class="authentry-field-choice__input" type="radio" id="%1$s" name="%2$s" value="%3$s" %4$s />',
+				esc_attr( $input_id ),
+				esc_attr( $name ),
+				esc_attr( $key ),
+				checked( $key, $value, false )
+			);
+			echo '<span class="authentry-field-choice__indicator" aria-hidden="true"></span>';
+			printf(
+				'<span class="authentry-field-choice__text">%s</span>',
+				esc_html( $label )
+			);
+			echo '</label>';
+		}
+
+		echo '</div>';
+		$this->render_field_help_text( $args );
+	}
+
+	/**
+	 * Render "keep users signed in" radio buttons.
+	 *
+	 * @since  1.3.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  array $args Field arguments.
+	 * @return void
+	 */
+	public function render_field_passkey_remember_me( array $args ): void {
+		$id    = $this->get_field_html_id( $args );
+		$name  = $this->get_field_input_name( $args );
+		$value = (string) $this->get_field_value( $args );
+		$options = [
+			'checkbox' => __( 'Follow the Remember Me box', 'authentry' ),
+			'always'   => __( 'Always', 'authentry' ),
+			'never'    => __( 'Never', 'authentry' ),
+		];
+
+		echo '<div class="authentry-radio-group" role="radiogroup" aria-label="' . esc_attr__( 'Keep users signed in after passkey login', 'authentry' ) . '">';
 
 		foreach ( $options as $key => $label ) {
 			$input_id = $id . '-' . $key;

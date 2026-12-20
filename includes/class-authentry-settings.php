@@ -292,6 +292,7 @@ class Authentry_Settings {
 			'wc_my_account_location'        => 'edit-account',
 			'button_style'                  => 'default',
 			'show_icon'                     => '1',
+			'passkey_remember_me'           => 'checkbox',
 			'enable_passkey_reminder'         => '0',
 			'passkey_reminder_show_admin'     => '1',
 			'passkey_reminder_show_wc_account'=> '1',
@@ -437,6 +438,7 @@ class Authentry_Settings {
 
 			$values['wc_my_account_location'] = self::sanitize_wc_my_account_location( (string) ( $values['wc_my_account_location'] ?? 'edit-account' ) );
 			$values['button_style']           = self::sanitize_button_style( (string) ( $values['button_style'] ?? 'default' ) );
+			$values['passkey_remember_me']    = self::sanitize_passkey_remember_me( (string) ( $values['passkey_remember_me'] ?? 'checkbox' ) );
 			$values['passkey_reminder_dismiss_mode'] = self::sanitize_passkey_reminder_dismiss_mode( (string) ( $values['passkey_reminder_dismiss_mode'] ?? 'until_passkey' ) );
 			$values['passkey_reminder_show_again']   = self::sanitize_checkbox_value( $values['passkey_reminder_show_again'] ?? '0' );
 			$values['passkey_reminder_dismiss_days'] = self::sanitize_passkey_reminder_dismiss_days(
@@ -595,6 +597,19 @@ class Authentry_Settings {
 	 */
 	private static function sanitize_button_style( string $value ): string {
 		return in_array( $value, [ 'default', 'outline', 'ghost' ], true ) ? $value : 'default';
+	}
+
+	/**
+	 * Validate the "keep users signed in" mode.
+	 *
+	 * @since  1.3.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $value Raw mode.
+	 * @return string        checkbox|always|never.
+	 */
+	private static function sanitize_passkey_remember_me( string $value ): string {
+		return in_array( $value, [ 'checkbox', 'always', 'never' ], true ) ? $value : 'checkbox';
 	}
 
 	/**

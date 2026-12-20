@@ -420,9 +420,11 @@
 		 * @author  Hossein <hi@hossein.uk>
 		 *
 		 * @param   {string} usernameOrEmail - The user's login or email (optional in usernameless mode).
+		 * @param   {object} [options]       - { remember: boolean }.
 		 * @returns {Promise<object>} Server response with redirect_url.
 		 */
-		authenticate: async function ( usernameOrEmail ) {
+		authenticate: async function ( usernameOrEmail, options ) {
+			options = options || {};
 			const apiUrl = ( typeof authentryData !== 'undefined' ) ? authentryData.apiUrl : '/wp-json/authentry/v1';
 			const payload = {};
 
@@ -490,6 +492,7 @@
 			const result = await Authentry.apiFetch( apiUrl + '/auth/verify', 'POST', {
 				credential:    credentialData,
 				session_token: challengeData.session_token,
+				remember:      !! options.remember,
 			} );
 
 			// Step 5: Redirect on success.
@@ -909,6 +912,9 @@
 		 * @returns {void}
 		 */
 		_relocateLoginPasskeyBlock: function ( wrap, form, passwordBlock, passwordInput, position, mode ) {
+			// "After form" moves the block outside its form, so remember which form owns it.
+			wrap._authentryForm = form;
+
 			if ( position === 'before' ) {
 				wrap.classList.remove( 'authentry-wc-position-after', 'authentry-wc-position-before' );
 				if ( 'wc' === mode ) {
@@ -1064,6 +1070,25 @@
 		},
 
 		/**
+		 * Whether "Remember Me" is checked in the login form that belongs to a passkey button.
+		 *
+		 * @since   1.3.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @param   {HTMLElement} el Passkey button.
+		 * @returns {boolean}        False when there is no owning form or no checkbox.
+		 */
+		_isRememberChecked: function ( el ) {
+			let form = el.closest( 'form' );
+			if ( ! form ) {
+				const wrap = el.closest( '[data-authentry-button-position]' );
+				form = wrap ? wrap._authentryForm : null;
+			}
+			const box = form ? form.querySelector( 'input[name="rememberme"]' ) : null;
+			return !! ( box && box.checked );
+		},
+
+		/**
 		 * Attach the WebAuthn sign-in flow to one passkey login button.
 		 *
 		 * @since   1.0.0
@@ -1121,7 +1146,7 @@
 				try {
 					if ( usernamelessEnabled && ! usernameOrEmail ) {
 						try {
-							await Authentry.authenticate( '' );
+							await Authentry.authenticate( '', { remember: Authentry._isRememberChecked( btn ) } );
 							if ( msgWrap ) {
 								Authentry.showMessage( msgWrap, 'success', i18n.success || 'Success! Redirecting…' );
 							}
@@ -1157,7 +1182,7 @@
 						}
 					}
 
-					await Authentry.authenticate( usernameOrEmail );
+					await Authentry.authenticate( usernameOrEmail, { remember: Authentry._isRememberChecked( btn ) } );
 					if ( msgWrap ) {
 						Authentry.showMessage( msgWrap, 'success', i18n.success || 'Success! Redirecting…' );
 					}
