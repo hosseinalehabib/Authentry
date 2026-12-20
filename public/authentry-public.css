@@ -333,6 +333,42 @@
 	font-family:   var( --authentry-font );
 }
 
+/* Provider name and status badges under the passkey name. */
+.authentry-provider-name {
+	display: block;
+	opacity: 0.75;
+}
+
+.authentry-badges {
+	display:            flex;
+	flex-wrap:          wrap;
+	gap:                4px;
+	margin-block-start: 4px;
+}
+
+.authentry-badge {
+	display:       inline-block;
+	padding-block: 1px;
+	padding-inline: 8px;
+	font-size:     11px;
+	line-height:   1.6;
+	border:        1px solid var( --authentry-border );
+	border-radius: 999px;
+	white-space:   nowrap;
+}
+
+.authentry-badge--synced {
+	background:   rgba( 34, 113, 177, 0.12 );
+	border-color: rgba( 34, 113, 177, 0.4 );
+}
+
+/* WooCommerce stacked tables right-align cell content on small screens. */
+@media ( max-width: 768px ) {
+	.shop_table_responsive td.authentry-device-name .authentry-badges {
+		justify-content: flex-end;
+	}
+}
+
 .authentry-actions {
 	white-space: nowrap;
 }
