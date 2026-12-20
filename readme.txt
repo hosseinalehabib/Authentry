@@ -2,9 +2,9 @@
 Contributors:      hosseinalehabib
 Tags:              passkey, passwordless login, webauthn, face id, fingerprint
 Requires at least: 6.0
-Tested up to:      7.1
+Tested up to:      7.2
 Requires PHP:      7.4
-Stable tag:        1.2.0
+Stable tag:        1.3.0
 License:           GPL-2.0+
 License URI:       https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -59,6 +59,9 @@ Returning customers who forget their password often abandon their cart. Authentr
 * 🔑 **Hardware security keys**: YubiKey, Google Titan, and any FIDO2 key
 * 👤 **Usernameless sign-in**: discoverable passkeys let users skip typing their email, with an automatic fallback for older devices
 * 🛒 **WooCommerce integration**: passkey buttons on login and registration forms, plus passkey management in My Account
+* ✨ **Passkey suggestions in the username field**: supported browsers offer saved passkeys in the username field's autofill list
+* 🧾 **Checkout sign-in**: returning customers can sign in with a passkey at WooCommerce checkout and keep their cart
+* 🏷️ **Automatic passkey names**: new passkeys are named after the provider (for example Google Password Manager or Windows Hello) or the device, and can be renamed at any time
 * ⚙️ **Passkey management**: users view, rename, and delete passkeys from their WP Admin profile, WooCommerce My Account, or any page with `[authentry_manage]`
 * 👮 **Admin control**: administrators can review, rename, and remove passkeys on any user's profile, and require a PIN or biometric check (user verification)
 * 🤝 **Works with 2FA plugins**: a passkey login satisfies Two Factor and WP 2FA (configurable)
@@ -251,6 +254,7 @@ Step 2 - In `functions.php` or your login class:
 * `authentry_rate_limit`: adjust rate-limit max / window per bucket
 * `authentry_allowed_origins`: exact-match list of allowed WebAuthn origins
 * `authentry_can_manage_user_passkeys`: whether the current user may manage another user's passkeys
+* `authentry_aaguid_catalog`: the AAGUID to provider name list used to name new passkeys
 * `authentry_debug_log`: enable or disable gated debug logging (`authentry_log`)
 
 **User meta**
@@ -336,6 +340,14 @@ You can choose between:
 
 WooCommerce-specific options only appear when WooCommerce is active.
 
+= ✨ Why does my browser suggest a passkey in the username field? =
+
+When **Authentry > General > Suggest passkeys in the username field** and usernameless login are both on, browsers that support it list your saved passkeys in the autofill menu of the username field. Picking one signs you in without clicking the button. Turn the setting off if you do not want the suggestions.
+
+= 🧾 How do I show passkey login at checkout? =
+
+Turn on WooCommerce's own option that lets customers log in during checkout (**WooCommerce > Settings > Accounts & Privacy**), and keep **Authentry > General > Enable on WooCommerce checkout** on. Guests then see the passkey button on both the block and the classic checkout, and return to checkout with their cart after signing in. Guest checkout keeps working.
+
 = 🛡️ Is it safe? How is replay attack protection handled? =
 
 Each authentication uses a cryptographically random 32-byte challenge stored as a single-use transient. The challenge is bound to the visitor's browser with a secure HttpOnly cookie and is deleted immediately after verification.
@@ -398,8 +410,32 @@ Disable **Enable on WordPress login form** under **Authentry > General** if you 
 
 == Changelog ==
 
+= 1.3.0 =
+**New**
+
+* Passkey suggestions in the username field (autofill), on by default when usernameless login is on. New setting under General.
+* Passkey sign-in at WooCommerce checkout, block and classic, shown to guests when WooCommerce allows login during checkout. New setting under General.
+* New passkeys are named automatically after the provider or device; the browser name dialog was removed.
+* The passkey list shows "Synced", "This device only" or "Security key" badges, the provider name after a rename, and relative dates.
+* New setting: General > Keep users signed in after passkey login (follow the "Remember Me" checkbox, always, or never).
+
+**Fixes**
+
+* "Remember me" was ignored for passkey logins.
+* The `redirect` attribute of the button (`[authentry_button]` and `authentry_render_button`) was ignored.
+* The rename field was missing from `[authentry_manage]`, so passkeys could not be renamed there.
+
+**Developers**
+
+* New filter: `authentry_aaguid_catalog`.
+* `/auth/verify` accepts `remember` and `redirect_to`; `Authentry.authenticate()` accepts a second `{ remember, redirect }` argument.
+* `/auth/challenge` accepts `mode: conditional`, which has its own rate limit.
+* `GET /credentials` also returns `transports`, `backup_eligible`, `synced` and `attachment`.
+* Database upgrade: four new columns store passkey transports, backup flags and attachment.
+
 = 1.2.0 =
 **Security**
+
 * Passkey login now runs the standard WordPress login checks, so lockouts, banned or spam users, and accounts pending approval from other plugins are respected. New setting: Security > Respect lockouts and account approval from other plugins (on by default).
 * Failed passkey attempts on a known account are reported to `wp_login_failed`, so lockout plugins count them.
 * A passkey login satisfies Two Factor and WP 2FA instead of breaking on their second step.
@@ -412,6 +448,7 @@ Disable **Enable on WordPress login form** under **Authentry > General** if you 
 * Debug logging only runs when `WP_DEBUG_LOG` is on and never writes secrets.
 
 **Fixes**
+
 * Passkeys created on the WordPress or WooCommerce registration form are now linked to the account correctly. Existing ones are repaired automatically the next time the user signs in.
 * WebAuthn creation and request options now come from the server, and a device that already has a passkey for the account can't register a second one.
 * Administrators can view, rename, delete, or remove all passkeys on another user's profile. The "Add passkey" button only shows on your own profile.
@@ -421,6 +458,7 @@ Disable **Enable on WordPress login form** under **Authentry > General** if you 
 * Uninstall with "Remove all data" also removes Authentry user meta.
 
 **Developers**
+
 * New filters: `authentry_authenticate_user`, `authentry_passkey_satisfies_2fa`, `authentry_client_ip`, `authentry_rate_limit`, `authentry_allowed_origins`, `authentry_can_manage_user_passkeys`, `authentry_debug_log`.
 * New actions: `authentry_passkey_registered`, `authentry_passkey_renamed`, `authentry_passkey_deleted`, `authentry_login_success`, `authentry_login_failed`, `authentry_rate_limited`.
 * New REST route: `DELETE /wp-json/authentry/v1/credentials?user_id=` (remove all passkeys for a user). The credential list, rename, and delete routes accept an optional `user_id` for administrators.
@@ -440,6 +478,9 @@ Disable **Enable on WordPress login form** under **Authentry > General** if you 
 * Initial release.
 
 == Upgrade Notice ==
+
+= 1.3.0 =
+Passkey suggestions in the username field, passkey sign-in at checkout, automatic passkey names, and fixes for "Remember me" and the button redirect attribute. Adds four database columns.
 
 = 1.2.0 =
 Security release, recommended for all sites. Passkey login now respects lockouts and approval plugins. If your site is behind Cloudflare or a proxy, check Authentry > Advanced > Client IP source.

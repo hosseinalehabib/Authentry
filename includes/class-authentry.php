@@ -233,6 +233,10 @@ class Authentry {
 			return true;
 		}
 
+		if ( Authentry_WooCommerce::is_checkout_login_enabled() ) {
+			return true;
+		}
+
 		if ( class_exists( 'WooCommerce' ) && function_exists( 'is_account_page' ) && is_account_page() ) {
 			if ( '1' === authentry_get( 'enable_wc_login', '1' ) ) {
 				return true;
@@ -362,6 +366,7 @@ class Authentry {
 			'currentUserId'=> (int) get_current_user_id(),
 			'redirectUrl'  => esc_url( authentry_safe_redirect_url( (string) authentry_get( 'redirect_url', home_url( '/' ) ) ) ),
 			'enableUsernamelessLogin' => '1' === authentry_get( 'enable_usernameless_login', '1' ),
+			'enableConditionalUi' => '1' === authentry_get( 'enable_conditional_ui', '1' ) && '1' === authentry_get( 'enable_usernameless_login', '1' ),
 			'buttonText'   => authentry_get_button_text(),
 			'registerButtonText' => authentry_get_register_button_text(),
 			'primaryColor' => $primary_safe,
@@ -390,8 +395,6 @@ class Authentry {
 				'confirmDelete'     => esc_html__( 'Are you sure you want to delete this passkey?', 'authentry' ),
 				'deleteSuccess'     => esc_html__( 'Passkey deleted successfully.', 'authentry' ),
 				'renameSuccess'     => esc_html__( 'Passkey renamed successfully.', 'authentry' ),
-				'enterDeviceName'   => esc_html__( 'Enter a name for this passkey:', 'authentry' ),
-				'defaultDeviceName' => esc_html__( 'My Device', 'authentry' ),
 				'cancel'            => esc_html__( 'Cancel', 'authentry' ),
 				'processCancelled'  => esc_html__( 'Process cancelled.', 'authentry' ),
 				'signupPasskeyReady' => esc_html__( 'Passkey ready. Submit the form to finish creating your account.', 'authentry' ),

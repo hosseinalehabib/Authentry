@@ -397,7 +397,18 @@ class Authentry_Shortcode {
 			remove_filter( 'authentry_manage_heading', $heading_filter, 10 );
 		}
 
-		return wp_kses_post(
+		// The "post" allowlist has no <input>, which would remove the rename field.
+		$allowed          = wp_kses_allowed_html( 'post' );
+		$allowed['input'] = [
+			'type'       => true,
+			'class'      => true,
+			'id'         => true,
+			'value'      => true,
+			'maxlength'  => true,
+			'aria-label' => true,
+		];
+
+		return wp_kses(
 			(string) apply_filters(
 				'authentry_manage_shortcode_html',
 				$html,
@@ -406,7 +417,8 @@ class Authentry_Shortcode {
 					'class' => $wrapper_class,
 					'title' => $title,
 				]
-			)
+			),
+			$allowed
 		);
 	}
 

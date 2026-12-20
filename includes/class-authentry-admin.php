@@ -700,6 +700,14 @@ class Authentry_Admin {
 				'description' => __( 'Allows discoverable credentials: users can start sign-in with only a passkey when the browser supports it, instead of entering a username first.', 'authentry' ),
 			],
 			[
+				'key'         => 'enable_conditional_ui',
+				'group'       => Authentry_Settings::GROUP_PUBLIC,
+				'label'       => __( 'Suggest passkeys in the username field', 'authentry' ),
+				'type'        => 'checkbox',
+				'default'     => '1',
+				'description' => __( 'The browser lists saved passkeys in the username autofill on login forms. Requires usernameless login.', 'authentry' ),
+			],
+			[
 				'key'         => 'enable_register_form',
 				'group'       => Authentry_Settings::GROUP_FEATURES,
 				'label'       => __( 'Enable on WordPress registration form', 'authentry' ),
@@ -726,6 +734,15 @@ class Authentry_Admin {
 				'description' => __( 'Shows passkey registration on the WooCommerce customer registration form when account creation is enabled.', 'authentry' ),
 			],
 			[
+				'key'         => 'enable_wc_checkout',
+				'group'       => Authentry_Settings::GROUP_FEATURES,
+				'label'       => __( 'Enable on WooCommerce checkout', 'authentry' ),
+				'type'        => 'checkbox',
+				'default'     => '1',
+				'condition'   => 'woocommerce_active',
+				'description' => __( 'Offers passkey sign-in to guests at checkout. Shown only when WooCommerce allows logging in during checkout (WooCommerce > Settings > Accounts).', 'authentry' ),
+			],
+			[
 				'key'         => 'enable_wc_passkeys_endpoint',
 				'group'       => Authentry_Settings::GROUP_FEATURES,
 				'label'       => __( 'Show passkeys in WooCommerce My Account', 'authentry' ),
@@ -750,6 +767,14 @@ class Authentry_Admin {
 				'type'        => 'url',
 				'default'     => home_url( '/' ),
 				'description' => __( 'Full URL where users land after a successful passkey login. Defaults to your site home page; use My Account, a member area, or any valid URL on this site.', 'authentry' ),
+			],
+			[
+				'key'         => 'passkey_remember_me',
+				'group'       => Authentry_Settings::GROUP_FEATURES,
+				'label'       => __( 'Keep users signed in after passkey login', 'authentry' ),
+				'type'        => 'passkey_remember_me',
+				'default'     => 'checkbox',
+				'description' => __( '"Follow the Remember Me box" needs a login form with that checkbox; passkey buttons without one end the session when the browser closes.', 'authentry' ),
 			],
 			[
 				'key'         => 'enable_passkey_reminder',
@@ -1799,6 +1824,49 @@ class Authentry_Admin {
 	}
 
 	/**
+	 * Render "keep users signed in" radio buttons.
+	 *
+	 * @since  1.3.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  array $args Field arguments.
+	 * @return void
+	 */
+	public function render_field_passkey_remember_me( array $args ): void {
+		$id    = $this->get_field_html_id( $args );
+		$name  = $this->get_field_input_name( $args );
+		$value = (string) $this->get_field_value( $args );
+		$options = [
+			'checkbox' => __( 'Follow the Remember Me box', 'authentry' ),
+			'always'   => __( 'Always', 'authentry' ),
+			'never'    => __( 'Never', 'authentry' ),
+		];
+
+		echo '<div class="authentry-radio-group" role="radiogroup" aria-label="' . esc_attr__( 'Keep users signed in after passkey login', 'authentry' ) . '">';
+
+		foreach ( $options as $key => $label ) {
+			$input_id = $id . '-' . $key;
+			echo '<label class="authentry-field-choice authentry-field-choice--radio" for="' . esc_attr( $input_id ) . '">';
+			printf(
+				'<input class="authentry-field-choice__input" type="radio" id="%1$s" name="%2$s" value="%3$s" %4$s />',
+				esc_attr( $input_id ),
+				esc_attr( $name ),
+				esc_attr( $key ),
+				checked( $key, $value, false )
+			);
+			echo '<span class="authentry-field-choice__indicator" aria-hidden="true"></span>';
+			printf(
+				'<span class="authentry-field-choice__text">%s</span>',
+				esc_html( $label )
+			);
+			echo '</label>';
+		}
+
+		echo '</div>';
+		$this->render_field_help_text( $args );
+	}
+
+	/**
 	 * Render passkey reminder dismiss behaviour radio buttons.
 	 *
 	 * @since  1.1.0
@@ -2244,6 +2312,11 @@ add_filter( 'authentry_debug_log', function( $enabled ) {
     return $enabled;
 }, 10, 1 );
 
+// Add or change the provider names used to name new passkeys (AAGUID => name).
+add_filter( 'authentry_aaguid_catalog', function( $catalog ) {
+    return $catalog;
+}, 10, 1 );
+
 // Render the reminder inside a custom member panel or template.
 do_action( 'authentry_render_passkey_reminder', [
     'context' => 'member-dashboard',
@@ -2401,7 +2474,7 @@ AUTHENTRY_INTEGRATION_LIFECYCLE;
 							<td>POST</td>
 							<td><code>/wp-json/authentry/v1/auth/verify</code></td>
 							<td><?php esc_html_e( 'Public', 'authentry' ); ?></td>
-							<td><?php esc_html_e( 'Verify authentication and create a session', 'authentry' ); ?></td>
+							<td><?php esc_html_e( 'Verify authentication and create a session. Optional: remember (boolean; used when the Keep users signed in setting follows the checkbox) and redirect_to (same-site URL).', 'authentry' ); ?></td>
 						</tr>
 						<tr>
 							<td>GET</td>
@@ -2429,6 +2502,12 @@ AUTHENTRY_INTEGRATION_LIFECYCLE;
 						</tr>
 					</tbody>
 				</table>
+			</div>
+
+			<div class="authentry-info-card">
+				<h2><?php esc_html_e( 'JavaScript API', 'authentry' ); ?></h2>
+				<p><?php esc_html_e( 'Starts a passkey sign-in from your own script. Both options are optional.', 'authentry' ); ?></p>
+				<pre class="authentry-code-block"><?php echo esc_html( "Authentry.authenticate( username, { remember: true, redirect: '/my-account/' } );" ); ?></pre>
 			</div>
 		</div>
 		<?php

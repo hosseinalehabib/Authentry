@@ -57,9 +57,12 @@ class Authentry_WooCommerce {
 		$wc_login    = authentry_get( 'enable_wc_login', '1' );
 		$wc_register = authentry_get( 'enable_wc_register', '1' );
 
-		if ( '1' === $wc_login ) {
-			add_action( 'woocommerce_login_form_end', [ $this, 'render_wc_login_button' ] );
+		// The same form is used at checkout, so the hook is needed when either setting is on.
+		if ( '1' === $wc_login || '1' === authentry_get( 'enable_wc_checkout', '1' ) ) {
+			add_action( 'woocommerce_login_form_end', [ $this, 'maybe_render_wc_login_button' ] );
 		}
+
+		add_filter( 'render_block_woocommerce/checkout', [ $this, 'prepend_checkout_banner' ] );
 
 		if ( '1' === $wc_register ) {
 			add_action( 'woocommerce_register_form_end', [ $this, 'render_wc_register_prompt' ] );
@@ -68,6 +71,75 @@ class Authentry_WooCommerce {
 		// After WC logs in the user, the redirect is handled by WC itself.
 		// We filter the redirect URL to use our setting if it is not the default WC one.
 		add_filter( 'woocommerce_login_redirect', [ $this, 'filter_wc_login_redirect' ], 10, 2 );
+	}
+
+	/**
+	 * Whether passkey sign-in should be offered on the current checkout page.
+	 *
+	 * Requires the plugin setting, WooCommerce's own "log in at checkout" option and a guest visitor.
+	 *
+	 * @since  1.3.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return bool
+	 */
+	public static function is_checkout_login_enabled(): bool {
+		return class_exists( 'WooCommerce' )
+			&& '1' === authentry_get( 'enable_wc_checkout', '1' )
+			&& 'yes' === get_option( 'woocommerce_enable_checkout_login_reminder' )
+			&& ! is_user_logged_in()
+			&& function_exists( 'is_checkout' )
+			&& is_checkout()
+			&& ! is_order_received_page()
+			&& ! is_checkout_pay_page();
+	}
+
+	/**
+	 * Decide per page whether the WooCommerce login form gets the passkey button.
+	 *
+	 * @since  1.3.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return void
+	 */
+	public function maybe_render_wc_login_button(): void {
+		$show = is_checkout()
+			? self::is_checkout_login_enabled()
+			: '1' === authentry_get( 'enable_wc_login', '1' );
+
+		if ( $show ) {
+			$this->render_wc_login_button();
+		}
+	}
+
+	/**
+	 * Add a sign-in banner above the block checkout (its own markup is replaced by React).
+	 *
+	 * @since  1.3.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $content Block HTML.
+	 * @return string          Block HTML, with the banner prepended when enabled.
+	 */
+	public function prepend_checkout_banner( $content ) {
+		if ( is_admin() || is_feed() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ! self::is_checkout_login_enabled() ) {
+			return $content;
+		}
+
+		ob_start();
+		echo '<div class="authentry-checkout-banner">';
+		echo '<p class="authentry-checkout-banner__text">' . esc_html__( 'Already have an account?', 'authentry' ) . '</p>';
+		do_action(
+			'authentry_render_button',
+			[
+				'context'  => 'wc-checkout',
+				'redirect' => wc_get_checkout_url(),
+				'style'    => 'outline',
+			]
+		);
+		echo '</div>';
+
+		return (string) ob_get_clean() . $content;
 	}
 
 	/**
@@ -82,7 +154,10 @@ class Authentry_WooCommerce {
 		$button_text  = authentry_get_button_text();
 		$button_style = sanitize_text_field( authentry_get( 'button_style', 'default' ) );
 		$show_icon    = '1' === authentry_get( 'show_icon', '1' );
-		$redirect_url = esc_url( authentry_get( 'redirect_url', wc_get_page_permalink( 'myaccount' ) ) );
+		// At checkout the customer returns to checkout.
+		$redirect_url = is_checkout()
+			? esc_url( wc_get_checkout_url() )
+			: esc_url( authentry_get( 'redirect_url', wc_get_page_permalink( 'myaccount' ) ) );
 
 		// Same General → “Button position” as wp-login.php; the public script reads this attribute on the wrap.
 		$button_position = sanitize_text_field( (string) authentry_get( 'button_position', 'after' ) );

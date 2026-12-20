@@ -96,7 +96,7 @@ class Authentry_API {
 						'required'          => false,
 						'type'              => 'string',
 						'sanitize_callback' => 'sanitize_text_field',
-						'default'           => 'My Device',
+						'default'           => '',
 					],
 					'session_token' => [
 						'required' => true,
@@ -146,6 +146,12 @@ class Authentry_API {
 						'type'              => 'string',
 						'sanitize_callback' => 'sanitize_text_field',
 					],
+					// Set by username-field suggestions; selects a separate rate-limit bucket.
+					'mode'              => [
+						'required' => false,
+						'type'     => 'string',
+						'enum'     => [ 'conditional' ],
+					],
 				],
 			]
 		);
@@ -172,6 +178,13 @@ class Authentry_API {
 						'required' => false,
 						'type'     => 'boolean',
 						'default'  => false,
+					],
+					'redirect_to'   => [
+						'required'          => false,
+						'type'              => 'string',
+						'sanitize_callback' => static function ( $value ) {
+							return is_string( $value ) ? esc_url_raw( $value ) : '';
+						},
 					],
 				],
 			]
@@ -414,11 +427,6 @@ class Authentry_API {
 		$session_token = $this->auth->sanitize_challenge_session_token( (string) ( $request->get_param( 'session_token' ) ?? '' ) );
 		$device_name   = sanitize_text_field( $request->get_param( 'device_name' ) ?: '' );
 
-		// Auto-detect device name if not provided.
-		if ( empty( $device_name ) ) {
-			$device_name = $this->auth->detect_device_name();
-		}
-
 		if ( ! is_array( $credential ) ) {
 			return new \WP_Error(
 				'invalid_credential',
@@ -454,12 +462,17 @@ class Authentry_API {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public function handle_auth_challenge( \WP_REST_Request $request ) {
-		$rate = $this->enforce_bucket( 'auth_challenge' );
+		// Page loads must not use up the sign-in button's limit.
+		$is_conditional = 'conditional' === $request->get_param( 'mode' );
+		$rate           = $is_conditional
+			? $this->enforce_bucket( 'auth_conditional', 2 )
+			: $this->enforce_bucket( 'auth_challenge' );
 		if ( is_wp_error( $rate ) ) {
 			return $rate;
 		}
 
-		$username_or_email = sanitize_text_field( $request->get_param( 'username_or_email' ) );
+		// Conditional requests are always usernameless, so the extra bucket cannot be used to probe accounts.
+		$username_or_email = $is_conditional ? '' : sanitize_text_field( $request->get_param( 'username_or_email' ) );
 		$usernameless_on   = '1' === authentry_get( 'enable_usernameless_login', '1' );
 
 		if ( empty( $username_or_email ) && ! $usernameless_on ) {
@@ -504,6 +517,14 @@ class Authentry_API {
 		$session_token = $this->auth->sanitize_challenge_session_token( (string) ( $request->get_param( 'session_token' ) ?? '' ) );
 		$remember      = (bool) $request->get_param( 'remember' );
 
+		// "always" and "never" are decided by the server, whatever the client sends.
+		$remember_mode = authentry_get( 'passkey_remember_me', 'checkbox' );
+		if ( 'always' === $remember_mode ) {
+			$remember = true;
+		} elseif ( 'never' === $remember_mode ) {
+			$remember = false;
+		}
+
 		if ( ! is_array( $credential ) ) {
 			return new \WP_Error(
 				'invalid_credential',
@@ -520,7 +541,9 @@ class Authentry_API {
 			);
 		}
 
-		$result = $this->auth->verify_authentication( $credential, $session_token, $remember );
+		$redirect_to = (string) ( $request->get_param( 'redirect_to' ) ?? '' );
+
+		$result = $this->auth->verify_authentication( $credential, $session_token, $remember, $redirect_to );
 
 		if ( is_wp_error( $result ) ) {
 			return $this->wp_error_to_rest_error( $result );
@@ -643,11 +666,15 @@ class Authentry_API {
 		$safe = array_map(
 			function ( $row ) {
 				return [
-					'id'           => (int) $row['id'],
-					'device_name'  => (string) $row['device_name'],
-					'aaguid'       => (string) $row['aaguid'],
-					'created_at'   => (string) $row['created_at'],
-					'last_used_at' => (string) $row['last_used_at'],
+					'id'              => (int) $row['id'],
+					'device_name'     => (string) $row['device_name'],
+					'aaguid'          => (string) $row['aaguid'],
+					'created_at'      => (string) $row['created_at'],
+					'last_used_at'    => (string) $row['last_used_at'],
+					'transports'      => '' === (string) $row['transports'] ? [] : explode( ',', (string) $row['transports'] ),
+					'backup_eligible' => (bool) (int) $row['backup_eligible'],
+					'synced'          => (bool) (int) $row['backup_state'],
+					'attachment'      => (string) $row['authenticator_attachment'],
 				];
 			},
 			$credentials
@@ -923,6 +950,7 @@ class Authentry_API {
 			'invalid_auth_data'     => 400,
 			'invalid_public_key'    => 400,
 			'invalid_credential'    => 400,
+			'invalid_backup_flags'  => 400,
 			'missing_credential_id' => 400,
 			'missing_username'      => 400,
 			'duplicate_credential'  => 409,

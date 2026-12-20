@@ -26,7 +26,7 @@ class Authentry_Installer {
 	 * @since 1.0.0
 	 * @var   string
 	 */
-	public const DB_VERSION = '1.2.0';
+	public const DB_VERSION = '1.3.0';
 
 	/**
 	 * Transient key used as a short-lived upgrade lock.
@@ -82,7 +82,21 @@ class Authentry_Installer {
 
 		// Run any migrations whose version is newer than what is stored.
 		$installed = (string) get_option( 'authentry_db_version', '' );
-		self::run_migrations( $installed );
+
+		try {
+			self::run_migrations( $installed );
+		} catch ( \Throwable $e ) {
+			// Activation must never fatal; leaving the version behind lets maybe_upgrade() retry.
+			authentry_log(
+				'Activation migration failed',
+				[
+					'error'     => $e->getMessage(),
+					'installed' => $installed,
+					'target'    => self::DB_VERSION,
+				]
+			);
+			return;
+		}
 
 		update_option( 'authentry_version', AUTHENTRY_VERSION );
 		update_option( 'authentry_db_version', self::DB_VERSION );
@@ -146,8 +160,11 @@ class Authentry_Installer {
 
 			update_option( 'authentry_version', AUTHENTRY_VERSION );
 			update_option( 'authentry_db_version', self::DB_VERSION );
+
+			delete_transient( self::UPGRADING_TRANSIENT );
 		} catch ( \Throwable $e ) {
 			// Never fatal the front end; log for debugging when enabled.
+			// The lock is left to expire so a broken database is not retried on every request.
 			authentry_log(
 				'Upgrade failed',
 				[
@@ -157,8 +174,6 @@ class Authentry_Installer {
 				]
 			);
 		}
-
-		delete_transient( self::UPGRADING_TRANSIENT );
 	}
 
 	/**
@@ -220,6 +235,10 @@ class Authentry_Installer {
 			sign_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
 			device_name VARCHAR(255) NOT NULL DEFAULT 'My Device',
 			aaguid VARCHAR(36) NOT NULL DEFAULT '',
+			transports VARCHAR(255) NOT NULL DEFAULT '',
+			backup_eligible TINYINT(1) NOT NULL DEFAULT 0,
+			backup_state TINYINT(1) NOT NULL DEFAULT 0,
+			authenticator_attachment VARCHAR(20) NOT NULL DEFAULT '',
 			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			last_used_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY  (id),
@@ -244,6 +263,7 @@ class Authentry_Installer {
 	private static function get_migrations(): array {
 		return [
 			'1.2.0' => [ self::class, 'migrate_1_2_0' ],
+			'1.3.0' => [ self::class, 'migrate_1_3_0' ],
 		];
 	}
 
@@ -333,6 +353,32 @@ class Authentry_Installer {
 		$option['ip_source'] = 'cloudflare';
 		update_option( Authentry_Settings::OPTION_SECURITY, $option, false );
 		Authentry_Settings::bust_group_cache( Authentry_Settings::GROUP_SECURITY );
+	}
+
+	/**
+	 * Migration for 1.3.0: verify that the passkey metadata columns exist.
+	 *
+	 * dbDelta() adds the columns but does not report failures, so the version
+	 * must not be bumped unless they are really there.
+	 *
+	 * @since  1.3.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @return void
+	 *
+	 * @throws \RuntimeException When a column is missing.
+	 */
+	private static function migrate_1_3_0(): void {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name built from $wpdb->prefix.
+		$columns = (array) $wpdb->get_col( "SHOW COLUMNS FROM {$wpdb->prefix}authentry_credentials", 0 );
+
+		foreach ( [ 'transports', 'backup_eligible', 'backup_state', 'authenticator_attachment' ] as $column ) {
+			if ( ! in_array( $column, $columns, true ) ) {
+				throw new \RuntimeException( 'Missing database column: ' . $column );
+			}
+		}
 	}
 }
 

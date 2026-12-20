@@ -158,9 +158,10 @@ class Authentry_Profile_Markup {
 										maxlength="200"
 										aria-label="<?php esc_attr_e( 'Device name', 'authentry' ); ?>"
 									/>
+									<?php $this->render_credential_details( $cred ); ?>
 								</td>
-								<td class="woocommerce-MyAccount-passkeys__cell-created" data-title="<?php echo esc_attr__( 'Created', 'authentry' ); ?>"><?php echo esc_html( $this->format_date( $cred['created_at'] ) ); ?></td>
-								<td class="woocommerce-MyAccount-passkeys__cell-last-used" data-title="<?php echo esc_attr__( 'Last Used', 'authentry' ); ?>"><?php echo esc_html( $this->format_date( $cred['last_used_at'] ) ); ?></td>
+								<td class="woocommerce-MyAccount-passkeys__cell-created" data-title="<?php echo esc_attr__( 'Created', 'authentry' ); ?>"><?php $this->render_relative_date( $cred['created_at'] ); ?></td>
+								<td class="woocommerce-MyAccount-passkeys__cell-last-used" data-title="<?php echo esc_attr__( 'Last Used', 'authentry' ); ?>"><?php $this->render_relative_date( $cred['last_used_at'] ); ?></td>
 								<td class="woocommerce-MyAccount-passkeys__cell-actions authentry-actions" data-title="<?php echo esc_attr__( 'Actions', 'authentry' ); ?>">
 									<?php
 									$wp_button_class = '';
@@ -276,6 +277,82 @@ class Authentry_Profile_Markup {
 			<input type="hidden" id="authentry-profile-nonce" value="<?php echo esc_attr( wp_create_nonce( 'wp_rest' ) ); ?>" />
 		</div>
 		<?php
+	}
+
+	/**
+	 * Output the provider name (for renamed passkeys) and the status badges of one passkey.
+	 *
+	 * @since  1.3.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  array $cred Credential row.
+	 * @return void
+	 */
+	private function render_credential_details( array $cred ): void {
+		$provider = Authentry_Authenticator_Catalog::get_name( (string) $cred['aaguid'] );
+
+		if ( '' !== $provider && $provider !== (string) $cred['device_name'] ) {
+			printf( '<small class="authentry-provider-name">%s</small>', esc_html( $provider ) );
+		}
+
+		$badges     = [];
+		$transports = explode( ',', (string) $cred['transports'] );
+		$attachment = (string) $cred['authenticator_attachment'];
+		// Phones used through a QR code are cross-platform + hybrid, so usb/nfc is required.
+		$is_security_key = 'cross-platform' === $attachment && (bool) array_intersect( [ 'usb', 'nfc' ], $transports );
+		// Rows from before 1.3.0 have no metadata, so nothing can be claimed about them.
+		$has_metadata = '' !== (string) $cred['transports'] || '' !== $attachment;
+
+		if ( (int) $cred['backup_state'] ) {
+			$badges['synced'] = __( 'Synced', 'authentry' );
+		}
+
+		if ( $is_security_key ) {
+			$badges['key'] = __( 'Security key', 'authentry' );
+		} elseif ( $has_metadata && ! (int) $cred['backup_eligible'] ) {
+			$badges['device'] = __( 'This device only', 'authentry' );
+		}
+
+		if ( empty( $badges ) ) {
+			return;
+		}
+
+		echo '<span class="authentry-badges">';
+		foreach ( $badges as $type => $label ) {
+			printf( '<span class="authentry-badge authentry-badge--%1$s">%2$s</span>', esc_attr( $type ), esc_html( $label ) );
+		}
+		echo '</span>';
+	}
+
+	/**
+	 * Output a date as relative time, with the exact date as a tooltip.
+	 *
+	 * @since  1.3.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $mysql_date MySQL DATETIME string (UTC).
+	 * @return void
+	 */
+	private function render_relative_date( string $mysql_date ): void {
+		$timestamp = '0000-00-00 00:00:00' === $mysql_date ? false : strtotime( $mysql_date . ' UTC' );
+
+		if ( '' === $mysql_date || false === $timestamp ) {
+			echo esc_html( $this->format_date( $mysql_date ) );
+			return;
+		}
+
+		printf(
+			'<time datetime="%1$s" title="%2$s">%3$s</time>',
+			esc_attr( gmdate( 'c', $timestamp ) ),
+			esc_attr( $this->format_date( $mysql_date ) ),
+			esc_html(
+				sprintf(
+					/* translators: %s: human-readable time difference, e.g. "3 days" */
+					__( '%s ago', 'authentry' ),
+					human_time_diff( $timestamp )
+				)
+			)
+		);
 	}
 
 	/**

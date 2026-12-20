@@ -263,6 +263,7 @@ class Authentry_Settings {
 			'primary_color'              => '#2271b1',
 			'redirect_url'               => home_url( '/' ),
 			'enable_usernameless_login'  => '1',
+			'enable_conditional_ui'      => '1',
 			'button_text'                => 'Sign in with Passkey',
 			'register_button_text'       => 'Add a passkey',
 			'button_position'            => 'after',
@@ -288,10 +289,12 @@ class Authentry_Settings {
 			'enable_register_form'          => '1',
 			'enable_wc_login'               => '1',
 			'enable_wc_register'            => '1',
+			'enable_wc_checkout'            => '1',
 			'enable_wc_passkeys_endpoint'   => '1',
 			'wc_my_account_location'        => 'edit-account',
 			'button_style'                  => 'default',
 			'show_icon'                     => '1',
+			'passkey_remember_me'           => 'checkbox',
 			'enable_passkey_reminder'         => '0',
 			'passkey_reminder_show_admin'     => '1',
 			'passkey_reminder_show_wc_account'=> '1',
@@ -399,6 +402,7 @@ class Authentry_Settings {
 			$values['primary_color']             = sanitize_hex_color( (string) ( $values['primary_color'] ?? '' ) ) ?: '#2271b1';
 			$values['redirect_url']              = authentry_safe_redirect_url( (string) ( $values['redirect_url'] ?? '' ), home_url( '/' ) );
 			$values['enable_usernameless_login'] = self::sanitize_checkbox_value( $values['enable_usernameless_login'] ?? '0' );
+			$values['enable_conditional_ui']     = self::sanitize_checkbox_value( $values['enable_conditional_ui'] ?? '0' );
 			$values['button_text']               = sanitize_text_field( (string) ( $values['button_text'] ?? '' ) );
 			$values['register_button_text']      = sanitize_text_field( (string) ( $values['register_button_text'] ?? '' ) );
 			$values['button_position']           = self::sanitize_button_position( (string) ( $values['button_position'] ?? 'after' ) );
@@ -425,6 +429,7 @@ class Authentry_Settings {
 				'enable_register_form',
 				'enable_wc_login',
 				'enable_wc_register',
+				'enable_wc_checkout',
 				'enable_wc_passkeys_endpoint',
 				'show_icon',
 				'enable_passkey_reminder',
@@ -437,6 +442,7 @@ class Authentry_Settings {
 
 			$values['wc_my_account_location'] = self::sanitize_wc_my_account_location( (string) ( $values['wc_my_account_location'] ?? 'edit-account' ) );
 			$values['button_style']           = self::sanitize_button_style( (string) ( $values['button_style'] ?? 'default' ) );
+			$values['passkey_remember_me']    = self::sanitize_passkey_remember_me( (string) ( $values['passkey_remember_me'] ?? 'checkbox' ) );
 			$values['passkey_reminder_dismiss_mode'] = self::sanitize_passkey_reminder_dismiss_mode( (string) ( $values['passkey_reminder_dismiss_mode'] ?? 'until_passkey' ) );
 			$values['passkey_reminder_show_again']   = self::sanitize_checkbox_value( $values['passkey_reminder_show_again'] ?? '0' );
 			$values['passkey_reminder_dismiss_days'] = self::sanitize_passkey_reminder_dismiss_days(
@@ -595,6 +601,19 @@ class Authentry_Settings {
 	 */
 	private static function sanitize_button_style( string $value ): string {
 		return in_array( $value, [ 'default', 'outline', 'ghost' ], true ) ? $value : 'default';
+	}
+
+	/**
+	 * Validate the "keep users signed in" mode.
+	 *
+	 * @since  1.3.0
+	 * @author Hossein <hi@hossein.uk>
+	 *
+	 * @param  string $value Raw mode.
+	 * @return string        checkbox|always|never.
+	 */
+	private static function sanitize_passkey_remember_me( string $value ): string {
+		return in_array( $value, [ 'checkbox', 'always', 'never' ], true ) ? $value : 'checkbox';
 	}
 
 	/**

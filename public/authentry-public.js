@@ -113,10 +113,14 @@
 		 */
 		_buildCreateOptions: function ( challengeData, userIdBuffer ) {
 			const excludeCredentials = ( challengeData.excludeCredentials || [] ).map( function ( cred ) {
-				return {
+				const descriptor = {
 					id:   Authentry.base64urlToBuffer( cred.id ),
 					type: cred.type || 'public-key',
 				};
+				if ( Array.isArray( cred.transports ) && cred.transports.length ) {
+					descriptor.transports = cred.transports;
+				}
+				return descriptor;
 			} );
 
 			const authenticatorSelection = challengeData.authenticatorSelection || {
@@ -228,10 +232,12 @@
 			const createOptions = Authentry._buildCreateOptions( challengeData, userIdBuffer );
 
 			// Step 2: Create credential via browser API.
+			await Authentry._stopConditional();
 			let credential;
 			try {
 				credential = await navigator.credentials.create( { publicKey: createOptions } );
 			} catch ( err ) {
+				Authentry._resumeConditional();
 				// Surface a clear message when the user dismisses the device prompt.
 				if ( Authentry._isUserCancellation( err ) ) {
 					throw new Error( Authentry._cancelledMessage() );
@@ -252,9 +258,11 @@
 				id:    credential.id,
 				rawId: Authentry.bufferToBase64url( credential.rawId ),
 				type:  credential.type,
+				authenticatorAttachment: credential.authenticatorAttachment || '',
 				response: {
 					clientDataJSON:    Authentry.bufferToBase64url( credential.response.clientDataJSON ),
 					attestationObject: Authentry.bufferToBase64url( credential.response.attestationObject ),
+					transports:        ( typeof credential.response.getTransports === 'function' ) ? credential.response.getTransports() : [],
 				},
 			};
 
@@ -263,6 +271,9 @@
 				credential:    credentialData,
 				device_name:   deviceName || '',
 				session_token: challengeData.session_token,
+			} ).catch( function ( err ) {
+				Authentry._resumeConditional();
+				throw err;
 			} );
 
 			return result;
@@ -293,17 +304,6 @@
 			const provisionalLogin   = loginVal;
 			const provisionalDisplay = loginVal || emailLocal || emailVal || 'user';
 
-			const deviceName = window.prompt(
-				i18n.enterDeviceName || 'Enter a name for this passkey:',
-				i18n.defaultDeviceName || 'My Device'
-			);
-
-			if ( deviceName === null ) {
-				return;
-			}
-
-			const deviceNameFinal = deviceName.trim() || ( i18n.defaultDeviceName || 'My Device' );
-
 			const challengeData = await Authentry.apiFetch( apiUrl + '/register/signup-challenge', 'POST', {
 				provisional_login:   provisionalLogin,
 				provisional_display: provisionalDisplay,
@@ -318,10 +318,12 @@
 
 			const createOptions = Authentry._buildCreateOptions( challengeData, userIdBuffer );
 
+			await Authentry._stopConditional();
 			let credential;
 			try {
 				credential = await navigator.credentials.create( { publicKey: createOptions } );
 			} catch ( err ) {
+				Authentry._resumeConditional();
 				// Surface a clear message when the user dismisses the device prompt.
 				if ( Authentry._isUserCancellation( err ) ) {
 					throw new Error( Authentry._cancelledMessage() );
@@ -340,9 +342,11 @@
 				id:    credential.id,
 				rawId: Authentry.bufferToBase64url( credential.rawId ),
 				type:  credential.type,
+				authenticatorAttachment: credential.authenticatorAttachment || '',
 				response: {
 					clientDataJSON:    Authentry.bufferToBase64url( credential.response.clientDataJSON ),
 					attestationObject: Authentry.bufferToBase64url( credential.response.attestationObject ),
+					transports:        ( typeof credential.response.getTransports === 'function' ) ? credential.response.getTransports() : [],
 				},
 			};
 
@@ -357,7 +361,8 @@
 				tokenField.value = challengeData.session_token;
 			}
 			if ( deviceField ) {
-				deviceField.value = deviceNameFinal;
+				// Empty: the server names the passkey.
+				deviceField.value = '';
 			}
 		},
 
@@ -422,9 +427,14 @@
 		 * @author  Hossein <hi@hossein.uk>
 		 *
 		 * @param   {string} usernameOrEmail - The user's login or email (optional in usernameless mode).
+		 * @param   {object} [options]       - { remember: boolean, redirect: string }.
 		 * @returns {Promise<object>} Server response with redirect_url.
 		 */
-		authenticate: async function ( usernameOrEmail ) {
+		authenticate: async function ( usernameOrEmail, options ) {
+			options = options || {};
+
+			// The browser allows only one pending request; end username-field suggestions first.
+			await Authentry._stopConditional();
 			const apiUrl = ( typeof authentryData !== 'undefined' ) ? authentryData.apiUrl : '/wp-json/authentry/v1';
 			const payload = {};
 
@@ -471,12 +481,25 @@
 				throw new Error( 'No assertion returned from authenticator.' );
 			}
 
-			// Step 3: Serialize assertion for server verification.
+			// Steps 3-5: serialize, verify on the server, redirect.
+			return await Authentry._verifyAndRedirect( assertion, challengeData.session_token, options );
+		},
+
+		/**
+		 * Serialize a WebAuthn assertion for the server.
+		 *
+		 * @since   1.3.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @param   {PublicKeyCredential} assertion Result of navigator.credentials.get().
+		 * @returns {object}                        JSON-safe credential data.
+		 */
+		_serializeAssertion: function ( assertion ) {
 			const userHandle = assertion.response.userHandle
 				? Authentry.bufferToBase64url( assertion.response.userHandle )
 				: null;
 
-			const credentialData = {
+			return {
 				id:    assertion.id,
 				rawId: Authentry.bufferToBase64url( assertion.rawId ),
 				type:  assertion.type,
@@ -487,14 +510,33 @@
 					userHandle:        userHandle,
 				},
 			};
+		},
 
-			// Step 4: Verify on server.
-			const result = await Authentry.apiFetch( apiUrl + '/auth/verify', 'POST', {
-				credential:    credentialData,
-				session_token: challengeData.session_token,
-			} );
+		/**
+		 * Verify an assertion on the server and follow the returned redirect.
+		 *
+		 * @since   1.3.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @param   {PublicKeyCredential} assertion    Browser assertion.
+		 * @param   {string}              sessionToken Challenge session token.
+		 * @param   {object}              options      { remember: boolean, redirect: string }.
+		 * @returns {Promise<object>}                  Server response with redirect_url.
+		 */
+		_verifyAndRedirect: async function ( assertion, sessionToken, options ) {
+			const apiUrl = ( typeof authentryData !== 'undefined' ) ? authentryData.apiUrl : '/wp-json/authentry/v1';
 
-			// Step 5: Redirect on success.
+			const verifyPayload = {
+				credential:    Authentry._serializeAssertion( assertion ),
+				session_token: sessionToken,
+				remember:      !! options.remember,
+			};
+			// Only a request: the server validates it and returns the URL to navigate to.
+			if ( options.redirect ) {
+				verifyPayload.redirect_to = String( options.redirect );
+			}
+			const result = await Authentry.apiFetch( apiUrl + '/auth/verify', 'POST', verifyPayload );
+
 			if ( result.success && result.redirect_url ) {
 				window.location.href = result.redirect_url;
 			}
@@ -680,6 +722,7 @@
 		_visitorUiRootSelectors: [
 			'#authentry-login-wrap',
 			'#authentry-wc-login-wrap',
+			'.authentry-checkout-banner',
 			'#authentry-register-ui',
 			'#authentry-profile',
 			'[data-authentry-register-shortcode="1"]',
@@ -911,6 +954,9 @@
 		 * @returns {void}
 		 */
 		_relocateLoginPasskeyBlock: function ( wrap, form, passwordBlock, passwordInput, position, mode ) {
+			// "After form" moves the block outside its form, so remember which form owns it.
+			wrap._authentryForm = form;
+
 			if ( position === 'before' ) {
 				wrap.classList.remove( 'authentry-wc-position-after', 'authentry-wc-position-before' );
 				if ( 'wc' === mode ) {
@@ -1035,9 +1081,10 @@
 		 * @since   1.0.0
 		 * @author  Hossein <hi@hossein.uk>
 		 *
+		 * @param   {ParentNode} [root]     Limit the search to this element (default: document).
 		 * @returns {HTMLInputElement|null} Matching input, or null.
 		 */
-		findLoginUsernameInput: function () {
+		findLoginUsernameInput: function ( root ) {
 			const fallback = [
 				'#user_login',
 				'input[name="username"]',
@@ -1056,13 +1103,46 @@
 				if ( typeof selector !== 'string' || ! selector.trim() ) {
 					continue;
 				}
-				const el = document.querySelector( selector.trim() );
+				const el = ( root || document ).querySelector( selector.trim() );
 				if ( el ) {
 					return el;
 				}
 			}
 
 			return null;
+		},
+
+		/**
+		 * The login form a passkey button belongs to, including blocks moved after their form.
+		 *
+		 * @since   1.3.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @param   {HTMLElement}          el Passkey button.
+		 * @returns {HTMLFormElement|null}    Owning form, or null.
+		 */
+		_ownerForm: function ( el ) {
+			const form = el.closest( 'form' );
+			if ( form ) {
+				return form;
+			}
+			const wrap = el.closest( '[data-authentry-button-position]' );
+			return ( wrap && wrap._authentryForm ) || null;
+		},
+
+		/**
+		 * Whether "Remember Me" is checked in the login form that belongs to a passkey button.
+		 *
+		 * @since   1.3.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @param   {HTMLElement} el Passkey button.
+		 * @returns {boolean}        False when there is no owning form or no checkbox.
+		 */
+		_isRememberChecked: function ( el ) {
+			const form = Authentry._ownerForm( el );
+			const box = form ? form.querySelector( 'input[name="rememberme"]' ) : null;
+			return !! ( box && box.checked );
 		},
 
 		/**
@@ -1109,6 +1189,8 @@
 					usernameOrEmail = usernameInput.value.trim();
 				}
 
+				let signedIn = false;
+
 				Authentry._setButtonLoading( btn, true );
 				if ( msgWrap ) {
 					Authentry.showMessage(
@@ -1121,9 +1203,13 @@
 				}
 
 				try {
+					// Before anything else talks to the server: two challenges at once break the binding cookie.
+					await Authentry._stopConditional();
+
 					if ( usernamelessEnabled && ! usernameOrEmail ) {
 						try {
-							await Authentry.authenticate( '' );
+							await Authentry.authenticate( '', { remember: Authentry._isRememberChecked( btn ), redirect: btn.getAttribute( 'data-redirect' ) || '' } );
+							signedIn = true;
 							if ( msgWrap ) {
 								Authentry.showMessage( msgWrap, 'success', i18n.success || 'Success! Redirecting…' );
 							}
@@ -1159,7 +1245,8 @@
 						}
 					}
 
-					await Authentry.authenticate( usernameOrEmail );
+					await Authentry.authenticate( usernameOrEmail, { remember: Authentry._isRememberChecked( btn ), redirect: btn.getAttribute( 'data-redirect' ) || '' } );
+					signedIn = true;
 					if ( msgWrap ) {
 						Authentry.showMessage( msgWrap, 'success', i18n.success || 'Success! Redirecting…' );
 					}
@@ -1175,6 +1262,11 @@
 							}
 						}
 						Authentry.showMessage( msgWrap, 'error', message );
+					}
+				} finally {
+					// After an error or a cancel, offer username-field suggestions again.
+					if ( ! signedIn ) {
+						Authentry._resumeConditional();
 					}
 				}
 			} );
@@ -1193,6 +1285,242 @@
 			targets.forEach( function ( target ) {
 				Authentry.bindLoginButton( target.btn, target.msgWrap );
 			} );
+		},
+
+		/**
+		 * State of the username-field passkey suggestions (Conditional UI).
+		 *
+		 * `target` is set once the page qualifies; `suspended` is true while another passkey
+		 * flow owns the browser prompt.
+		 *
+		 * @since  1.3.0
+		 * @author Hossein <hi@hossein.uk>
+		 */
+		_conditional: {
+			controller: null,
+			pending: null,
+			timer: 0,
+			stopped: true,
+			suspended: false,
+			retried: false,
+			target: null,
+			onVisible: null,
+		},
+
+		/**
+		 * Offer the user's passkeys in the username field's autofill list.
+		 *
+		 * @since   1.3.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @returns {Promise<void>}
+		 */
+		initConditionalUI: async function () {
+			if ( typeof authentryData === 'undefined' || ! authentryData.enableConditionalUi ) {
+				return;
+			}
+
+			// Only login screens have targets; register and lost-password screens do not.
+			const target = Authentry.collectLoginButtonTargets()[ 0 ];
+			if ( ! target ) {
+				return;
+			}
+
+			if ( authentryData.visitorRules && ! Authentry.isPasskeyUiAllowedForVisitor( authentryData.visitorRules ) ) {
+				return;
+			}
+
+			if ( ! window.PublicKeyCredential || ! window.PublicKeyCredential.isConditionalMediationAvailable ) {
+				return;
+			}
+
+			try {
+				if ( true !== await window.PublicKeyCredential.isConditionalMediationAvailable() ) {
+					return;
+				}
+			} catch ( err ) {
+				return;
+			}
+
+			const form  = Authentry._ownerForm( target.btn );
+			const input = ( form && Authentry.findLoginUsernameInput( form ) ) || Authentry.findLoginUsernameInput();
+			if ( ! input ) {
+				return;
+			}
+
+			const tokens = ( input.getAttribute( 'autocomplete' ) || '' ).split( /\s+/ ).filter( Boolean );
+			if ( tokens.indexOf( 'webauthn' ) === -1 ) {
+				if ( ! tokens.length ) {
+					tokens.push( 'username' );
+				}
+				tokens.push( 'webauthn' );
+				input.setAttribute( 'autocomplete', tokens.join( ' ' ) );
+			}
+
+			Authentry._conditional.target = target;
+			Authentry._startConditional();
+		},
+
+		/**
+		 * Start a conditional request unless one is running or another flow is active.
+		 *
+		 * @since   1.3.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @returns {void}
+		 */
+		_startConditional: function () {
+			const state = Authentry._conditional;
+			if ( ! state.target || state.suspended || ! state.stopped ) {
+				return;
+			}
+
+			state.stopped    = false;
+			state.controller = new AbortController();
+			state.pending    = Authentry._runConditional( state.controller.signal ).catch( function () {} );
+		},
+
+		/**
+		 * One conditional request: challenge, browser autofill, verification.
+		 *
+		 * @since   1.3.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @param   {AbortSignal} signal Aborts this run.
+		 * @returns {Promise<void>}
+		 */
+		_runConditional: async function ( signal ) {
+			const state = Authentry._conditional;
+			let challengeData;
+			let assertion;
+
+			// Errors here are silent and not retried, so a broken setup cannot hammer the server.
+			try {
+				challengeData = await Authentry.apiFetch( authentryData.apiUrl + '/auth/challenge', 'POST', { mode: 'conditional' } );
+				if ( signal.aborted ) {
+					return;
+				}
+
+				// Replace the challenge shortly before it expires.
+				state.timer = window.setTimeout(
+					Authentry._refreshConditional,
+					Math.max( parseInt( challengeData.timeout, 10 ) - 30000, 20000 )
+				);
+
+				assertion = await navigator.credentials.get( {
+					mediation: 'conditional',
+					signal:    signal,
+					publicKey: {
+						challenge:        Authentry.base64urlToBuffer( challengeData.challenge ),
+						timeout:          challengeData.timeout,
+						userVerification: challengeData.userVerification || 'preferred',
+						rpId:             challengeData.rp_id,
+					},
+				} );
+			} catch ( err ) {
+				return;
+			}
+
+			if ( ! assertion || signal.aborted ) {
+				return;
+			}
+
+			window.clearTimeout( state.timer );
+
+			const target = state.target;
+			try {
+				await Authentry._verifyAndRedirect( assertion, challengeData.session_token, {
+					remember: Authentry._isRememberChecked( target.btn ),
+					redirect: target.btn.getAttribute( 'data-redirect' ) || '',
+				} );
+				Authentry.showMessage( target.msgWrap, 'success', authentryData.i18n.success || 'Success! Redirecting…' );
+			} catch ( err ) {
+				Authentry.showMessage( target.msgWrap, 'error', err.message || authentryData.i18n.error || 'Authentication failed.' );
+				if ( ! signal.aborted && ! state.retried ) {
+					state.retried = true;
+					state.stopped = true;
+					Authentry._startConditional();
+				}
+			}
+		},
+
+		/**
+		 * Restart the conditional request with a fresh challenge, waiting for a visible page.
+		 *
+		 * @since   1.3.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @returns {Promise<void>}
+		 */
+		_refreshConditional: async function () {
+			const state = Authentry._conditional;
+
+			if ( document.hidden ) {
+				state.onVisible = function () {
+					if ( ! document.hidden ) {
+						Authentry._refreshConditional();
+					}
+				};
+				document.addEventListener( 'visibilitychange', state.onVisible );
+				return;
+			}
+
+			await Authentry._abortConditional();
+			// Does nothing if a button or register flow took over in the meantime.
+			Authentry._startConditional();
+		},
+
+		/**
+		 * End the running conditional request and wait until nothing is in flight.
+		 *
+		 * @since   1.3.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @returns {Promise<void>}
+		 */
+		_abortConditional: async function () {
+			const state = Authentry._conditional;
+
+			window.clearTimeout( state.timer );
+			if ( state.onVisible ) {
+				document.removeEventListener( 'visibilitychange', state.onVisible );
+				state.onVisible = null;
+			}
+
+			state.stopped = true;
+			if ( state.controller ) {
+				state.controller.abort();
+			}
+			if ( state.pending ) {
+				await state.pending;
+			}
+		},
+
+		/**
+		 * Stop suggestions while another passkey flow runs.
+		 *
+		 * @since   1.3.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @returns {Promise<void>}
+		 */
+		_stopConditional: async function () {
+			Authentry._conditional.suspended = true;
+			await Authentry._abortConditional();
+		},
+
+		/**
+		 * Offer suggestions again after another passkey flow failed or was cancelled.
+		 *
+		 * @since   1.3.0
+		 * @author  Hossein <hi@hossein.uk>
+		 *
+		 * @returns {void}
+		 */
+		_resumeConditional: function () {
+			Authentry._conditional.suspended = false;
+			Authentry._conditional.retried   = false;
+			Authentry._startConditional();
 		},
 
 		/**
@@ -1232,22 +1560,13 @@
 				} );
 
 				btn.addEventListener( 'click', async function () {
-					const deviceName = window.prompt(
-						i18n.enterDeviceName || 'Enter a name for this passkey:',
-						i18n.defaultDeviceName || 'My Device'
-					);
-
-					if ( deviceName === null ) {
-						return;
-					}
-
 					Authentry._setButtonLoading( btn, true );
 					if ( msgEl ) {
 						Authentry.showMessage( msgEl, 'loading', i18n.registering || 'Follow your device prompt…' );
 					}
 
 					try {
-						await Authentry.register( deviceName.trim() || ( i18n.defaultDeviceName || 'My Device' ) );
+						await Authentry.register( '' );
 						if ( msgEl ) {
 							Authentry.showMessage( msgEl, 'success', i18n.registerSuccess || 'Passkey registered successfully!' );
 						}
@@ -1406,20 +1725,11 @@
 			const registerBtn = document.getElementById( 'authentry-register-new' );
 			if ( registerBtn ) {
 				registerBtn.addEventListener( 'click', async function () {
-					const deviceName = window.prompt(
-						i18n.enterDeviceName || 'Enter a name for this passkey:',
-						i18n.defaultDeviceName || 'My Device'
-					);
-
-					if ( deviceName === null ) {
-						return; // User cancelled.
-					}
-
 					Authentry._setButtonLoading( registerBtn, true );
 					if ( msgEl ) Authentry.showMessage( msgEl, 'loading', i18n.registering || 'Follow your device prompt…' );
 
 					try {
-						await Authentry.register( deviceName.trim() || ( i18n.defaultDeviceName || 'My Device' ) );
+						await Authentry.register( '' );
 						if ( msgEl ) Authentry.showMessage( msgEl, 'success', i18n.registerSuccess || 'Passkey registered successfully!' );
 						// Reload the page to show updated table.
 						setTimeout( function () { window.location.reload(); }, 1500 );
@@ -1546,6 +1856,7 @@
 		Authentry.applyVisitorDisplayVisibility();
 
 		Authentry.initLoginButton();
+		Authentry.initConditionalUI();
 		Authentry.initProfilePage();
 		Authentry.initRegisterShortcodeBlocks();
 		Authentry.initWpRegisterSignupPasskey();
